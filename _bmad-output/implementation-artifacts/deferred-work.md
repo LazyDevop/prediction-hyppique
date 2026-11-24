@@ -281,3 +281,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-web-compagnon-8-7.md`
   summary: Gold focus outline inside the existing screens shown in the right column; web wording of the logout dialog; current nav entry when Réglages is open; unsaved form text lost when the window crosses the layout threshold.
   evidence: Review of the web companion: existing screens keep the Material focus highlight and rebuild from providers.
+- source_spec: `_bmad-output/implementation-artifacts/spec-9-8-fonctions-verrouillees.md`
+  summary: Engine parameters and bankroll stored per account; Réglages entry on phone; server time in the profile so the end date does not rely on the device clock; ComboBlock and a Results row overflow at 500 px width.
+  evidence: Review of locked features: parameters are device-wide, the phone has no Réglages entry, the profile carries no server time.
