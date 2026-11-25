@@ -36,6 +36,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   /// Toujours à minuit : c'est la clé de `programmeProvider`, partagée avec
   /// l'ouverture d'une course suivie.
   late DateTime _date;
+
+  /// Jour courant au dernier contrôle : l'Accueil qui affiche ce jour-là suit
+  /// le changement de jour ; une autre date choisie reste affichée.
+  late DateTime _aujourdhui;
   bool _loadingPartants = false;
   bool _refreshing = false;
 
@@ -48,7 +52,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void initState() {
     super.initState();
-    _date = ref.read(dateProgrammeWebProvider) ?? _jour(ref.read(horlogeMuraleProvider)());
+    _aujourdhui = _jour(ref.read(horlogeMuraleProvider)());
+    _date = ref.read(dateProgrammeWebProvider) ?? _aujourdhui;
     WidgetsBinding.instance.addObserver(this);
     _programmerMinuit();
   }
@@ -63,9 +68,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState etat) {
     if (etat == AppLifecycleState.resumed && mounted) {
-      setState(() {});
+      _suivreJour();
       _programmerMinuit();
     }
+  }
+
+  void _suivreJour() {
+    final jour = _jour(ref.read(horlogeMuraleProvider)());
+    setState(() {
+      if (_date == _aujourdhui) _date = jour;
+      _aujourdhui = jour;
+    });
   }
 
   void _programmerMinuit() {
@@ -74,7 +87,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final demain = DateTime(maintenant.year, maintenant.month, maintenant.day + 1);
     _minuit = Timer(demain.difference(maintenant) + const Duration(seconds: 1), () {
       if (!mounted) return;
-      setState(() {});
+      _suivreJour();
       _programmerMinuit();
     });
   }

@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:prediction_hippique/providers/programme_provider.dart';
 import 'package:prediction_hippique/data/local/courses_suivies_store.dart';
 import 'package:prediction_hippique/data/remote/api_client.dart';
 import 'package:prediction_hippique/models/course_suivie.dart';
@@ -553,6 +554,34 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(_section, findsNothing);
+  });
+
+  testWidgets("Changement de jour : l'Accueil du jour passe au lendemain (minuterie puis retour)", (tester) async {
+    var maintenant = DateTime(2026, 11, 23, 23, 59);
+    final container = await _conteneur(horloge: () => maintenant);
+    await _pump(tester, container, const HomeScreen());
+    expect(find.text('23/11/2026'), findsOneWidget);
+
+    maintenant = DateTime(2026, 11, 24, 0, 1);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('24/11/2026'), findsOneWidget);
+
+    maintenant = DateTime(2026, 11, 25, 3, 25);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('25/11/2026'), findsOneWidget);
+  });
+
+  testWidgets('Changement de jour : une autre date choisie reste affichée', (tester) async {
+    var maintenant = DateTime(2026, 11, 23, 23, 59);
+    final container = await _conteneur(web: true, horloge: () => maintenant);
+    container.read(dateProgrammeWebProvider.notifier).choisir(DateTime(2026, 11, 20));
+    await _pump(tester, container, const HomeScreen());
+
+    maintenant = DateTime(2026, 11, 24, 0, 1);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('20/11/2026'), findsOneWidget);
   });
 
   testWidgets("Étoile inactive tant que le cache n'est pas lu ; la ligne stockée n'est pas écrasée", (tester) async {

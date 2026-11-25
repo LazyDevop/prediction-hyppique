@@ -418,6 +418,31 @@ void main() {
       expect(zones.skip(g + 1).firstOrNull, 'droite', reason: '$zones');
     });
 
+    testWidgets('changement de jour : le programme passe au lendemain', (tester) async {
+      final env = await _pump(tester, store: await storeExpert());
+      expect(find.descendant(of: _gauche, matching: find.text('17/11/2026')), findsOneWidget);
+
+      env.horloge.maintenant = DateTime(2026, 11, 18, 0, 1);
+      await tester.pump(const Duration(hours: 14, minutes: 1)); // minuterie de minuit
+      await _attendre(tester);
+      expect(find.descendant(of: _gauche, matching: find.text('18/11/2026')), findsOneWidget);
+    });
+
+    testWidgets('changement de jour : une autre date choisie reste affichée', (tester) async {
+      final env = await _pump(tester, store: await storeExpert());
+      await tester.tap(find.byTooltip('Choisir la date').first);
+      await _attendre(tester);
+      await tester.tap(find.text('20').last);
+      await tester.tap(find.text('OK'));
+      await _attendre(tester);
+      expect(find.descendant(of: _gauche, matching: find.text('20/11/2026')), findsOneWidget);
+
+      env.horloge.maintenant = DateTime(2026, 11, 18, 0, 1);
+      await tester.pump(const Duration(hours: 14, minutes: 1));
+      await _attendre(tester);
+      expect(find.descendant(of: _gauche, matching: find.text('20/11/2026')), findsOneWidget);
+    });
+
     testWidgets('web étroit, connecté : Accueil du téléphone inchangé', (tester) async {
       await _pump(tester, taille: _etroit, store: await storeExpert());
       expect(find.byType(HomeScreen), findsOneWidget);

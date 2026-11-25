@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/horse.dart';
+import 'auth_styles.dart';
 import 'transparency_label.dart';
 
 class HorseCard extends StatelessWidget {
@@ -21,7 +22,8 @@ class HorseCard extends StatelessWidget {
       child: ListTile(
         onTap: onTap,
         leading: CircleAvatar(
-          backgroundColor: Theme.of(context).colorScheme.primary,
+          backgroundColor: JetonsAuth.gold,
+          foregroundColor: JetonsAuth.onGold,
           child: Text(horse.numPmu?.toString() ?? '?'),
         ),
         title: Text(horse.nom, style: const TextStyle(fontWeight: FontWeight.bold)),

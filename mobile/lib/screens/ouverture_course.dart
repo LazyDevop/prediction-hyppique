@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/acces_paliers.dart';
 import '../engine/constants.dart';
 import '../models/course_summary.dart';
+import '../models/horse.dart';
 import '../models/race_config.dart';
 import '../providers/api_provider.dart';
 import '../providers/courses_suivies_provider.dart';
@@ -39,7 +41,7 @@ Future<bool> chargerCourse(WidgetRef ref, CourseSummary course, {required bool F
   final partants = await repo.partants(course.id);
   if (!encoreValide()) return false;
 
-  horses.setAll(partants);
+  horses.setAll(trierParNumero(partants));
   pronostic.courseChargee(course.id);
   courante.definir(course);
   suivies.actualiserInstantanes([course]);
@@ -88,4 +90,12 @@ class EcranCourse extends ConsumerWidget {
       false => const RaceConfigScreen(),
     };
   }
+}
+
+/// Partants dans l'ordre des dossards ; sans numéro : à la fin, dans l'ordre
+/// reçu.
+List<Horse> trierParNumero(List<Horse> partants) {
+  final numerotes = partants.where((h) => h.numPmu != null).toList();
+  mergeSort(numerotes, compare: (a, b) => a.numPmu!.compareTo(b.numPmu!));
+  return [...numerotes, ...partants.where((h) => h.numPmu == null)];
 }

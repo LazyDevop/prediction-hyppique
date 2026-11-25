@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -105,10 +107,15 @@ class WebShell extends ConsumerStatefulWidget {
   ConsumerState<WebShell> createState() => _WebShellState();
 }
 
-class _WebShellState extends ConsumerState<WebShell> {
+class _WebShellState extends ConsumerState<WebShell> with WidgetsBindingObserver {
   final _cleDroite = GlobalKey<NavigatorState>();
   late final _observateur = _ObservateurColonne(_surRetourRacine);
   late DateTime _date;
+
+  /// Comme l'Accueil du téléphone : le programme du jour suit le changement
+  /// de jour ; une autre date choisie reste affichée.
+  late DateTime _aujourdhui;
+  Timer? _minuit;
   bool _chargement = false;
   bool _rafraichissement = false;
   int? _ouverteId;
@@ -118,7 +125,45 @@ class _WebShellState extends ConsumerState<WebShell> {
   @override
   void initState() {
     super.initState();
-    _date = ref.read(dateProgrammeWebProvider) ?? _jour(ref.read(horlogeMuraleProvider)());
+    _aujourdhui = _jour(ref.read(horlogeMuraleProvider)());
+    _date = ref.read(dateProgrammeWebProvider) ?? _aujourdhui;
+    WidgetsBinding.instance.addObserver(this);
+    _programmerMinuit();
+  }
+
+  @override
+  void dispose() {
+    _minuit?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState etat) {
+    if (etat == AppLifecycleState.resumed && mounted) {
+      _suivreJour();
+      _programmerMinuit();
+    }
+  }
+
+  void _suivreJour() {
+    final jour = _jour(ref.read(horlogeMuraleProvider)());
+    if (jour == _aujourdhui) return;
+    setState(() {
+      if (_date == _aujourdhui) _date = jour;
+      _aujourdhui = jour;
+    });
+  }
+
+  void _programmerMinuit() {
+    _minuit?.cancel();
+    final maintenant = ref.read(horlogeMuraleProvider)();
+    final demain = DateTime(maintenant.year, maintenant.month, maintenant.day + 1);
+    _minuit = Timer(demain.difference(maintenant) + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      _suivreJour();
+      _programmerMinuit();
+    });
   }
 
   void _surRetourRacine() {

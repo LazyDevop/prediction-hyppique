@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prediction_hippique/models/horse.dart';
 import 'package:prediction_hippique/models/performance.dart';
+import 'package:prediction_hippique/screens/ouverture_course.dart';
 import 'package:prediction_hippique/widgets/horse_card.dart';
 
 const _perf = Performance(partants: 10, rang: 3);
@@ -17,6 +18,25 @@ Future<void> _pump(WidgetTester tester, Horse horse) {
 }
 
 void main() {
+  testWidgets('Dossard lisible : contraste ≥ 4,5 avec la pastille', (tester) async {
+    await _pump(tester, Horse(nom: 'FOUDRE', numPmu: 8));
+    final fond = tester.widget<CircleAvatar>(find.byType(CircleAvatar)).backgroundColor!;
+    final texte = DefaultTextStyle.of(tester.element(find.text('8'))).style.color!;
+    final l = [fond.computeLuminance(), texte.computeLuminance()]..sort();
+    expect((l[1] + 0.05) / (l[0] + 0.05), greaterThanOrEqualTo(4.5));
+  });
+
+  test('Partants triés par dossard, sans numéro à la fin', () {
+    final tries = trierParNumero([
+      Horse(nom: 'A', numPmu: 10),
+      Horse(nom: 'B'),
+      Horse(nom: 'C', numPmu: 2),
+      Horse(nom: 'D'),
+      Horse(nom: 'E', numPmu: 1),
+    ]);
+    expect(tries.map((h) => h.nom), ['E', 'C', 'A', 'B', 'D']);
+  });
+
   group('HorseCard transparency subtitle', () {
     testWidgets('inédit -> subtitle contains 🐎 Inédit, not a performance count', (tester) async {
       final horse = Horse(
