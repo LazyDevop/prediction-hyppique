@@ -7,6 +7,7 @@ import '../providers/horses_provider.dart';
 import '../providers/palier_provider.dart';
 import '../providers/race_provider.dart';
 import '../providers/results_provider.dart';
+import '../widgets/auth_styles.dart';
 import '../widgets/combo_block.dart';
 import '../widgets/followed_race.dart';
 import '../widgets/locked_feature.dart';
@@ -116,7 +117,11 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Classement & recommandations'),
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text('Classement & recommandations'),
+        ),
         actions: const [EtoileSuiviCourse()],
       ),
       body: Column(
@@ -219,14 +224,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                   const LockedFeature(Fonction.combinaisons)
                 else if (combinaisons == null)
                   const Text('Recalculez pour afficher les combinaisons.')
-                else GridView.count(
-                  crossAxisCount: 2,
-                  childAspectRatio: 1.3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  children: [
+                else
+                  _GrilleCombos([
                     ComboBlock(
                       title: 'Couplé gagnant',
                       combos: combinaisons.couple.desordre,
@@ -267,8 +266,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                       title: 'Quinté ordre',
                       combos: combinaisons.quinte.ordre,
                     ),
-                  ],
-                ),
+                  ]),
                 const SizedBox(height: 20),
                 Text(
                   'CLASSEMENT',
@@ -313,6 +311,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                                   child: Text(
                                     '${h.numPmu}',
                                     style: const TextStyle(
+                                      color: JetonsAuth.onGold,
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
@@ -354,16 +353,11 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                             maxProb: maxProb,
                           ),
                           const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
+                          Text(
                                 '1er ${(h.top1 * 100).toStringAsFixed(1)}% · T2 ${(h.top2 * 100).toStringAsFixed(1)}% · '
                                 'T3 ${(h.top3 * 100).toStringAsFixed(1)}% · T4 ${(h.top4 * 100).toStringAsFixed(1)}%',
                                 style: const TextStyle(fontSize: 11),
                               ),
-                            ],
-                          ),
                           const SizedBox(height: 6),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -425,4 +419,32 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
       ),
     );
   }
+}
+
+/// Deux colonnes ; chaque rangée prend la hauteur de sa carte la plus haute
+/// (jamais de hauteur imposée : le texte peut être agrandi ou passer à la ligne).
+class _GrilleCombos extends StatelessWidget {
+  final List<Widget> blocs;
+
+  const _GrilleCombos(this.blocs);
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var i = 0; i < blocs.length; i += 2)
+        Padding(
+          padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: blocs[i]),
+                const SizedBox(width: 8),
+                Expanded(child: i + 1 < blocs.length ? blocs[i + 1] : const SizedBox.shrink()),
+              ],
+            ),
+          ),
+        ),
+    ],
+  );
 }

@@ -46,7 +46,7 @@ class ComboBlock extends StatelessWidget {
                           Text(_fmtPctFine(c.probabilite), style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12)),
                         ],
                       ),
-                      Text(c.noms.join(' · '), style: const TextStyle(fontSize: 10, color: Colors.grey), overflow: TextOverflow.ellipsis),
+                      Text(c.noms.join(' · '), style: const TextStyle(fontSize: 10, color: Colors.grey), maxLines: 1, overflow: TextOverflow.ellipsis),
                     ],
                   ),
                 )),

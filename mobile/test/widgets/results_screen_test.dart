@@ -46,6 +46,24 @@ Future<ProviderContainer> _pumpWithHorses(WidgetTester tester, List<String> name
 }
 
 void main() {
+  for (final echelle in [1.0, 1.5]) {
+    testWidgets('combinaisons sans débordement sur téléphone (texte × $echelle)', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = echelle;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await _pumpWithHorses(tester, [for (var i = 1; i <= 16; i++) 'Awaiting Christmas $i']);
+      // Un RenderFlex qui déborde fait échouer le test ; tout faire défiler.
+      final fin = find.textContaining('aucun modèle ne garantit un gain');
+      expect(find.text('QUINTÉ ORDRE'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(fin, 300, scrollable: find.byType(Scrollable).first);
+      expect(fin, findsOneWidget);
+    });
+  }
+
   group('ResultsScreen stale banner (FR-6)', () {
     testWidgets('non-stale result -> no banner', (tester) async {
       await _pumpWithHorses(tester, ['Foudre Noire']);
