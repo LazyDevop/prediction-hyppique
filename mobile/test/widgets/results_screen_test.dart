@@ -5,6 +5,8 @@ import 'package:prediction_hippique/models/horse.dart';
 import 'package:prediction_hippique/providers/horses_provider.dart';
 import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/providers/results_provider.dart';
+import 'package:prediction_hippique/models/race_config.dart';
+import 'package:prediction_hippique/providers/race_provider.dart';
 import 'package:prediction_hippique/screens/results_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +48,19 @@ Future<ProviderContainer> _pumpWithHorses(WidgetTester tester, List<String> name
 }
 
 void main() {
+  testWidgets('terrain, niveau et distance inconnus : aucun tiret', (tester) async {
+    final container = await _pumpWithHorses(tester, ['Foudre Noire']);
+    expect(find.text('Bon'), findsOneWidget);
+    expect(find.text('Listed'), findsOneWidget);
+
+    container.read(raceConfigProvider.notifier).update(const RaceConfig(hippodrome: 'DEAUVILLE', distance: null));
+    await tester.pump();
+
+    expect(find.text('DEAUVILLE'), findsOneWidget);
+    expect(find.text('—'), findsNothing);
+    expect(find.text('— m'), findsNothing);
+  });
+
   for (final echelle in [1.0, 1.5]) {
     testWidgets('combinaisons sans débordement sur téléphone (texte × $echelle)', (tester) async {
       tester.view.physicalSize = const Size(412, 915);

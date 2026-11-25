@@ -102,18 +102,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         .map((h) => h.probabilite)
         .fold(0.0, (a, b) => a > b ? a : b);
 
-    final terrainLabel = terrainOptions
-        .firstWhere(
-          (o) => o.key == race.terrain,
-          orElse: () => const MapEntry(1.0, '—'),
-        )
-        .value;
-    final niveauLabel = niveauOptions
-        .firstWhere(
-          (o) => o.key == race.niveau,
-          orElse: () => const MapEntry(1.0, '—'),
-        )
-        .value;
+    // Inconnu : rien n'est affiché (un tiret seul ne dit pas de quoi il s'agit).
+    final terrainLabel = terrainOptions.where((o) => o.key == race.terrain).firstOrNull?.value;
+    final niveauLabel = niveauOptions.where((o) => o.key == race.niveau).firstOrNull?.value;
 
     return Scaffold(
       appBar: AppBar(
@@ -191,9 +182,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                         race.hippodrome,
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
-                      Text('${race.distance?.toStringAsFixed(0) ?? '—'} m'),
-                      Text(terrainLabel),
-                      Text(niveauLabel),
+                      if (race.distance case final distance?) Text('${distance.toStringAsFixed(0)} m'),
+                      if (terrainLabel != null) Text(terrainLabel),
+                      if (niveauLabel != null) Text(niveauLabel),
                       // Une fois périmé, l'effectif figé du calcul n'a plus de
                       // sens à afficher tel quel : bascule sur l'effectif
                       // réel courant, stylé comme le bandeau (jamais color-only
