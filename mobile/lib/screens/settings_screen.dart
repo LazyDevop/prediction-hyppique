@@ -37,16 +37,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _syncControllers(ref.read(engineParamsProvider));
   }
 
+  /// Nombre saisi, virgule ou point ; nul si la saisie est vide, illisible
+  /// ou non finie (« 1e999 »).
+  static double? _nombre(String texte) {
+    final v = double.tryParse(texte.trim().replaceAll(',', '.'));
+    return v != null && v.isFinite ? v : null;
+  }
+
+  /// Ne réécrit pas une saisie qui vaut déjà [valeur] : « 5 » deviendrait
+  /// « 5.0 » au milieu de la frappe.
+  static void _afficher(TextEditingController ctrl, double valeur) {
+    if (_nombre(ctrl.text) != valeur) ctrl.text = valeur.toString();
+  }
+
   void _syncControllers(EngineParams p) {
     _syncing = true;
-    _bankCtrl.text = p.bankroll.toString();
-    _kCtrl.text = p.contraste.toString();
-    _sensPoidsCtrl.text = p.sensibilitePoids.toString();
-    _ageMinCtrl.text = p.ageMin.toString();
-    _ageMaxCtrl.text = p.ageMax.toString();
-    _shrinkCtrl.text = p.shrink.toString();
-    _coefIneditCtrl.text = p.coefInedit.toString();
-    _malusIncCtrl.text = p.malusIncident.toString();
+    _afficher(_bankCtrl, p.bankroll);
+    _afficher(_kCtrl, p.contraste);
+    _afficher(_sensPoidsCtrl, p.sensibilitePoids);
+    _afficher(_ageMinCtrl, p.ageMin);
+    _afficher(_ageMaxCtrl, p.ageMax);
+    _afficher(_shrinkCtrl, p.shrink);
+    _afficher(_coefIneditCtrl, p.coefInedit);
+    _afficher(_malusIncCtrl, p.malusIncident);
     _syncing = false;
   }
 
@@ -138,13 +151,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  /// Une saisie vide ou illisible ne change rien ; en quittant le champ, la
+  /// valeur réellement utilisée est affichée.
+  Widget _champ(
+    TextEditingController ctrl,
+    String libelle,
+    EngineParams Function(EngineParams, double) modifier,
+  ) =>
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (focus) {
+          if (!focus && mounted) _syncControllers(ref.read(engineParamsProvider));
+        },
+        child: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: libelle),
+          onChanged: (texte) {
+            final v = _nombre(texte);
+            if (v != null) _update((p) => modifier(p, v));
+          },
+        ),
+      );
+
   List<Widget> _champsMise(EngineParams params) => [
-          TextField(
-            controller: _bankCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Bankroll (unités)'),
-            onChanged: (v) => _update((p) => p.copyWith(bankroll: double.tryParse(v))),
-          ),
+          _champ(_bankCtrl, 'Bankroll (unités)', (p, v) => p.copyWith(bankroll: v)),
           const SizedBox(height: 12),
           DropdownButtonFormField<double>(
             initialValue: params.fractionKelly,
@@ -166,61 +198,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onChanged: (v) => _update((p) => p.copyWith(modeRecence: v)),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _kCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Contraste des probabilités (k)'),
-            onChanged: (v) => _update((p) => p.copyWith(contraste: double.tryParse(v))),
-          ),
+          _champ(_kCtrl, 'Contraste des probabilités (k)', (p, v) => p.copyWith(contraste: v)),
           const SizedBox(height: 12),
-          TextField(
-            controller: _sensPoidsCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Sensibilité au poids (%/kg)'),
-            onChanged: (v) => _update((p) => p.copyWith(sensibilitePoids: double.tryParse(v))),
-          ),
+          _champ(_sensPoidsCtrl, 'Sensibilité au poids (%/kg)', (p, v) => p.copyWith(sensibilitePoids: v)),
           const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _ageMinCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Âge optimal min'),
-                  onChanged: (v) => _update((p) => p.copyWith(ageMin: double.tryParse(v))),
-                ),
+                child: _champ(_ageMinCtrl, 'Âge optimal min', (p, v) => p.copyWith(ageMin: v)),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: TextField(
-                  controller: _ageMaxCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Âge optimal max'),
-                  onChanged: (v) => _update((p) => p.copyWith(ageMax: double.tryParse(v))),
-                ),
+                child: _champ(_ageMaxCtrl, 'Âge optimal max', (p, v) => p.copyWith(ageMax: v)),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _shrinkCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Lissage petits historiques'),
-            onChanged: (v) => _update((p) => p.copyWith(shrink: double.tryParse(v))),
-          ),
+          _champ(_shrinkCtrl, 'Lissage petits historiques', (p, v) => p.copyWith(shrink: v)),
           const SizedBox(height: 12),
-          TextField(
-            controller: _coefIneditCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Coefficient inédit'),
-            onChanged: (v) => _update((p) => p.copyWith(coefInedit: double.tryParse(v))),
-          ),
+          _champ(_coefIneditCtrl, 'Coefficient inédit', (p, v) => p.copyWith(coefInedit: v)),
           const SizedBox(height: 12),
-          TextField(
-            controller: _malusIncCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Intensité malus incident'),
-            onChanged: (v) => _update((p) => p.copyWith(malusIncident: double.tryParse(v))),
-          ),
+          _champ(_malusIncCtrl, 'Intensité malus incident', (p, v) => p.copyWith(malusIncident: v)),
         ];
 }

@@ -244,7 +244,7 @@ void _testsRevue() {
 
   testWidgets('L7 : déconnexion en cours, une lecture ne part jamais sans compte', (tester) async {
     final store = _StoreLent();
-    await store.enregistrerSession(accessToken: 'a', refreshToken: 'r', numeroMasque: masqueExpert);
+    await store.enregistrerSession(accessToken: 'a', refreshToken: 'r', numeroMasque: masqueExpert, compteId: compteTest);
     final env = await _app(tester, store: store);
     final fin = env.c.read(authProvider.notifier).seDeconnecter();
     await _attendre(tester);

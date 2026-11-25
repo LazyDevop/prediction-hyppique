@@ -11,6 +11,7 @@ import 'package:prediction_hippique/models/engine_params.dart';
 import 'package:prediction_hippique/models/horse.dart';
 import 'package:prediction_hippique/models/race_config.dart';
 import 'package:prediction_hippique/providers/horses_provider.dart';
+import 'package:prediction_hippique/providers/auth_provider.dart';
 import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/providers/race_provider.dart';
 import 'package:prediction_hippique/providers/results_provider.dart';
@@ -24,7 +25,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     container = ProviderContainer(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a')],
     );
   });
   tearDown(() => container.dispose());

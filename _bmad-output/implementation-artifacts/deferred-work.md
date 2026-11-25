@@ -284,3 +284,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-9-8-fonctions-verrouillees.md`
   summary: Engine parameters and bankroll stored per account; Réglages entry on phone; server time in the profile so the end date does not rely on the device clock; ComboBlock and a Results row overflow at 500 px width.
   evidence: Review of locked features: parameters are device-wide, the phone has no Réglages entry, the profile carries no server time.
+- source_spec: `_bmad-output/implementation-artifacts/spec-reglages-par-compte.md`
+  summary: Followed races (`course_suivie`) are shared by all accounts of a device.
+  evidence: The local table has no account column, so the next account to log in sees the previous account's followed races.
+- source_spec: `_bmad-output/implementation-artifacts/spec-reglages-par-compte.md`
+  summary: No retention rule for stored per-account settings on a device (account deletion, ids changing with the real server).
+  evidence: Keys `engine_params.<compteId>` are never purged and demo ids will not match the real server's ids.

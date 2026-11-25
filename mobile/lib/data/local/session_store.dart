@@ -10,6 +10,9 @@ class SessionLocale {
   final String accessToken;
   final String refreshToken;
   final String numeroMasque;
+
+  /// Identifiant opaque du compte (clé des réglages sur l'appareil).
+  final String compteId;
   final PinHache? pin;
   final int? pinLongueur;
   final int echecsPin;
@@ -18,6 +21,7 @@ class SessionLocale {
     required this.accessToken,
     required this.refreshToken,
     required this.numeroMasque,
+    required this.compteId,
     this.pin,
     this.pinLongueur,
     this.echecsPin = 0,
@@ -29,6 +33,7 @@ class SessionLocale {
         accessToken: accessToken,
         refreshToken: refreshToken,
         numeroMasque: numeroMasque,
+        compteId: compteId,
         pin: pin ?? this.pin,
         pinLongueur: pinLongueur ?? this.pinLongueur,
         echecsPin: echecsPin ?? this.echecsPin,
@@ -43,6 +48,7 @@ abstract class SessionStore {
     required String accessToken,
     required String refreshToken,
     required String numeroMasque,
+    required String compteId,
   });
 
   /// Enregistre l'empreinte du PIN et remet les échecs à zéro.
@@ -74,6 +80,7 @@ class SecureSessionStore implements SessionStore {
     final brutEchecs = await _stockage.read(key: _cleEchecs);
     try {
       final s = jsonDecode(brutSession) as Map<String, Object?>;
+      if (s['compteId'] == '') throw const FormatException('compteId vide');
       PinHache? pin;
       int? longueur;
       if (brutPin != null) {
@@ -92,6 +99,8 @@ class SecureSessionStore implements SessionStore {
         accessToken: s['accessToken'] as String,
         refreshToken: s['refreshToken'] as String,
         numeroMasque: s['numeroMasque'] as String,
+        // Absent d'une session d'une version précédente : session fermée.
+        compteId: s['compteId'] as String,
         pin: pin,
         pinLongueur: longueur,
         echecsPin: echecs,
@@ -111,6 +120,7 @@ class SecureSessionStore implements SessionStore {
     required String accessToken,
     required String refreshToken,
     required String numeroMasque,
+    required String compteId,
   }) async {
     await effacer();
     await _stockage.write(
@@ -119,6 +129,7 @@ class SecureSessionStore implements SessionStore {
         'accessToken': accessToken,
         'refreshToken': refreshToken,
         'numeroMasque': numeroMasque,
+        'compteId': compteId,
       }),
     );
   }
@@ -165,8 +176,14 @@ class MemorySessionStore implements SessionStore {
     required String accessToken,
     required String refreshToken,
     required String numeroMasque,
+    required String compteId,
   }) async {
-    _session = SessionLocale(accessToken: accessToken, refreshToken: refreshToken, numeroMasque: numeroMasque);
+    _session = SessionLocale(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      numeroMasque: numeroMasque,
+      compteId: compteId,
+    );
   }
 
   @override

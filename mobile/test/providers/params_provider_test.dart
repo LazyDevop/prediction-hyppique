@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:prediction_hippique/engine/combinatoire.dart';
 import 'package:prediction_hippique/models/engine_params.dart';
+import 'package:prediction_hippique/providers/auth_provider.dart';
 import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/providers/results_provider.dart';
 
@@ -17,7 +18,7 @@ void main() {
     SharedPreferences.setMockInitialValues(values);
     final prefs = await SharedPreferences.getInstance();
     final container = ProviderContainer(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a')],
     );
     addTearDown(container.dispose);
     return container;
@@ -37,7 +38,7 @@ void main() {
     // (setMockInitialValues n'est pas ré-appelé, l'instance partagée persiste).
     final prefs = await SharedPreferences.getInstance();
     final restarted = ProviderContainer(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a')],
     );
     addTearDown(restarted.dispose);
 
@@ -48,7 +49,7 @@ void main() {
   });
 
   test('valeur stockée corrompue -> repli sur les défauts, ne lève pas', () async {
-    final container = await containerWithPrefs({'engine_params': 'pas du json valide'});
+    final container = await containerWithPrefs({'engine_params.a': 'pas du json valide'});
 
     expect(container.read(engineParamsProvider), const EngineParams());
   });
@@ -59,7 +60,7 @@ void main() {
     container.read(engineParamsProvider.notifier).update(const EngineParams(bankroll: 250));
 
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('engine_params');
+    final raw = prefs.getString('engine_params.a');
     expect(raw, isNotNull);
     expect(raw, contains('250'));
   });
@@ -106,7 +107,7 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
       final restarted = ProviderContainer(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a')],
       );
       addTearDown(restarted.dispose);
       // EngineParams n'a pas d'operator== : la valeur relue passe par

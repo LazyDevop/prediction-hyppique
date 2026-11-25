@@ -521,6 +521,39 @@ void main() {
       expect(c.read(engineParamsProvider).contraste, 9);
     });
 
+    testWidgets('Réglages : la saisie garde le texte tapé, vide ou incomplet compris', (tester) async {
+      await pump(tester, const SettingsScreen(), palierExpert);
+      final champ = find.widgetWithText(TextField, 'Bankroll (unités)');
+      String texte() => tester.widget<TextField>(champ).controller!.text;
+      double bankroll() => c.read(engineParamsProvider).bankroll;
+      for (final (saisie, valeur) in [
+        ('', 100.0),
+        ('5', 5.0),
+        ('50', 50.0),
+        ('500', 500.0),
+        ('500,', 500.0),
+        ('500,5', 500.5),
+        ('500.', 500.0),
+        ('500.25', 500.25),
+        ('1e999', 500.25),
+        ('abc', 500.25),
+      ]) {
+        await tester.enterText(champ, saisie);
+        await tester.pump();
+        expect(texte(), saisie);
+        expect(bankroll(), valeur, reason: saisie);
+      }
+      // En quittant le champ : la valeur réellement utilisée.
+      await tester.enterText(champ, '');
+      await tester.tap(find.widgetWithText(TextField, 'Contraste des probabilités (k)'));
+      await tester.pump();
+      expect(texte(), '500.25');
+      // Réinitialisation : champ resynchronisé.
+      c.read(engineParamsProvider.notifier).reset();
+      await tester.pump();
+      expect(texte(), '100.0');
+    });
+
     testWidgets("verrou : un nœud TalkBack groupé, jetons DESIGN.md, jamais d'or", (tester) async {
       await pump(tester, const ResultsScreen(), palierTurfiste);
       c.read(resultsProvider.notifier).calculer();

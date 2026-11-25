@@ -240,7 +240,7 @@ void main() {
       palier = PalierFixe(p);
       final c = ProviderContainer(
         overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
+          sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a'),
           pronosticsApiProvider.overrideWithValue(api),
           palierProvider.overrideWith(() => palier),
         ],
@@ -280,7 +280,7 @@ void main() {
       expect(envoi['parametres'], const EngineParams(bankroll: 500, fractionKelly: .5).toJson());
       expect(envoi['reglages_par_defaut'], isTrue);
       expect(c.read(engineParamsProvider).contraste, 9);
-      expect(prefs.getString('engine_params'), contains('"contraste":9'));
+      expect(prefs.getString('engine_params.a'), contains('"contraste":9'));
     });
 
     test('palier qui monte : résultat affiché recalculé avec les combinaisons', () {

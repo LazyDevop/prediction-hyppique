@@ -13,7 +13,12 @@ void main() {
   }
 
   Future<void> ouvrir(SessionStore store) =>
-      store.enregistrerSession(accessToken: 'acces', refreshToken: 'renouv', numeroMasque: '+237 6 •• •• •• 56');
+      store.enregistrerSession(
+        accessToken: 'acces',
+        refreshToken: 'renouv',
+        numeroMasque: '+237 6 •• •• •• 56',
+        compteId: 'compte-a',
+      );
 
   test('aller-retour : session, PIN et échecs persistent', () async {
     final store = await storeAvec({});
@@ -28,6 +33,7 @@ void main() {
     expect(relu!.accessToken, 'acces');
     expect(relu.refreshToken, 'renouv');
     expect(relu.numeroMasque, '+237 6 •• •• •• 56');
+    expect(relu.compteId, 'compte-a');
     expect(relu.pinLongueur, 5);
     expect(relu.pin!.empreinte, pin.empreinte);
     expect(relu.pin!.sel, pin.sel);
@@ -64,10 +70,16 @@ void main() {
     expect(await const FlutterSecureStorage().readAll(), isEmpty);
   });
 
-  const sessionOk = '{"accessToken":"a","refreshToken":"r","numeroMasque":"+237 6 •• •• •• 56"}';
+  const sessionOk = '{"accessToken":"a","refreshToken":"r","numeroMasque":"+237 6 •• •• •• 56","compteId":"c"}';
   final corrompus = <String, Map<String, String>>{
     'JSON de session invalide': {'auth.session': '{pas du json'},
     'champ de session manquant': {'auth.session': '{"accessToken":"a"}'},
+    'session sans compteId, version précédente': {
+      'auth.session': '{"accessToken":"a","refreshToken":"r","numeroMasque":"+237 6 •• •• •• 56"}',
+    },
+    'compteId vide': {
+      'auth.session': '{"accessToken":"a","refreshToken":"r","numeroMasque":"m","compteId":""}',
+    },
     'base64 invalide': {
       'auth.session': sessionOk,
       'auth.pin': '{"empreinte":"%%%","sel":"AAAA","longueur":4}',

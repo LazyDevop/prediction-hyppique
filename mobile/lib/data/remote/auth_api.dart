@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:math';
+
+import 'package:cryptography/dart.dart';
 
 /// Version des CGU acceptée, envoyée avec la demande de code. Provisoire
 /// jusqu'à la story 7.9 (`CGU_VERSION` côté serveur).
@@ -36,10 +39,15 @@ class SessionOuverte extends VerificationResultat {
   /// Numéro tel qu'affiché par Déverrouillage, ex. « +237 6 •• •• •• 56 ».
   final String numeroMasque;
 
+  /// Identifiant opaque du compte, stable d'une connexion à l'autre. Jamais
+  /// le numéro, même masqué (deux comptes peuvent partager un masque).
+  final String compteId;
+
   const SessionOuverte({
     required this.accessToken,
     required this.refreshToken,
     required this.numeroMasque,
+    required this.compteId,
   });
 }
 
@@ -106,6 +114,17 @@ String masquerNumero(String numero) {
   return '+237 ${local[0]} •• •• •• ${local.substring(7)}';
 }
 
+/// Identifiant de compte des faux serveurs : dérivé du numéro E.164 complet,
+/// identique après un redémarrage et d'un faux serveur à l'autre. Démo
+/// seulement : l'empreinte d'un numéro se devine ; le vrai serveur donnera
+/// un identifiant aléatoire.
+String compteIdDemo(String numero) => const DartSha256()
+    .hashSync(utf8.encode('compte-demo:$numero'))
+    .bytes
+    .take(16)
+    .map((o) => o.toRadixString(16).padLeft(2, '0'))
+    .join();
+
 class _DemandeEnCours {
   final DateTime expireLe;
   int essaisRestants;
@@ -170,6 +189,7 @@ class FauxAuthApi implements AuthApi {
         accessToken: 'demo-acces-${_jeton()}',
         refreshToken: 'demo-renouvellement-${_jeton()}',
         numeroMasque: masquerNumero(numero),
+        compteId: compteIdDemo(numero),
       );
     }
     demande.essaisRestants--;

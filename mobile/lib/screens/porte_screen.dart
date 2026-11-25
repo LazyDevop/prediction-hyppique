@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/auth_provider.dart';
 import '../providers/palier_provider.dart';
+import '../providers/params_provider.dart';
 import '../providers/results_provider.dart';
 import '../widgets/auth_styles.dart';
 import 'appairage_screen.dart';
@@ -100,6 +101,9 @@ class _PorteScreenState extends ConsumerState<PorteScreen> {
     // (écran recouvert, pile masquée) et suivent compte et droit en continu.
     ref.listen(palierProvider, (_, _) {});
     ref.listen(resultsProvider, (_, _) {});
+    // Les anciens réglages de l'appareil vont au premier compte ouvert, même
+    // s'il n'ouvre jamais Réglages.
+    ref.listen(engineParamsProvider, (_, _) {});
     // Stockage illisible : on repart de Connexion plutôt que de bloquer.
     final porte = etat.hasError && !etat.hasValue ? Porte.aucuneSession : etat.value?.porte;
 

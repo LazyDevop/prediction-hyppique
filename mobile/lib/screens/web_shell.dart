@@ -329,7 +329,7 @@ class _WebShellState extends ConsumerState<WebShell> with WidgetsBindingObserver
                 enfants: [
                   const _OngletNav(texte: 'Programme du jour', courant: true),
                   const SizedBox(width: 8),
-                  _OngletNav(texte: 'Réglages', onPressed: () => _pousser('reglages', const SettingsScreen())),
+                  _OngletNav(texte: 'Réglages', onPressed: () => _pousser(routeReglages, const SettingsScreen())),
                   const Spacer(),
                   if (palier != null) PastillePalier(palier),
                   if (compte) ...[
@@ -362,7 +362,7 @@ class _WebShellState extends ConsumerState<WebShell> with WidgetsBindingObserver
                   const SizedBox(width: 32),
                   Expanded(
                     child: FocusTraversalGroup(
-                      child: KeyedSubtree(key: const Key('colonne-droite'), child: _colonneDroite()),
+                      child: KeyedSubtree(key: const Key('colonne-droite'), child: CoquilleLarge(child: _colonneDroite())),
                     ),
                   ),
                 ],

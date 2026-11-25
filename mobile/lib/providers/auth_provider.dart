@@ -130,6 +130,9 @@ enum Porte { aucuneSession, choixPin, verrouillee, ouverte, appareilBloque }
 class EtatAuth {
   final Porte porte;
   final String? numeroMasque;
+
+  /// Identifiant opaque du compte ; présent dès qu'une session existe.
+  final String? compteId;
   final int? pinLongueur;
   final int essaisPinRestants;
 
@@ -142,6 +145,7 @@ class EtatAuth {
   const EtatAuth(
     this.porte, {
     this.numeroMasque,
+    this.compteId,
     this.pinLongueur,
     this.essaisPinRestants = essaisPinMax,
     this.message,
@@ -168,7 +172,9 @@ class AuthNotifier extends AsyncNotifier<EtatAuth> {
     final session = await _store.lire();
     if (session == null) return const EtatAuth(Porte.aucuneSession);
     _fauxCompte?.restaurerSession(session.numeroMasque);
-    if (_estWeb) return EtatAuth(Porte.ouverte, numeroMasque: session.numeroMasque);
+    if (_estWeb) {
+      return EtatAuth(Porte.ouverte, numeroMasque: session.numeroMasque, compteId: session.compteId);
+    }
     // Session sans PIN (app tuée avant le choix, clés PIN absentes) : le
     // choix du PIN n'est proposé qu'après un code reçu dans ce lancement.
     if (!session.pinDefini) {
@@ -185,6 +191,7 @@ class AuthNotifier extends AsyncNotifier<EtatAuth> {
   EtatAuth _etatPin(SessionLocale session, Porte porte) => EtatAuth(
         porte,
         numeroMasque: session.numeroMasque,
+        compteId: session.compteId,
         pinLongueur: session.pinLongueur,
         essaisPinRestants: essaisPinMax - session.echecsPin,
       );
@@ -238,9 +245,14 @@ class AuthNotifier extends AsyncNotifier<EtatAuth> {
       accessToken: resultat.accessToken,
       refreshToken: resultat.refreshToken,
       numeroMasque: resultat.numeroMasque,
+      compteId: resultat.compteId,
     );
     final session = await _lireObligatoire();
-    state = AsyncData(EtatAuth(_estWeb ? Porte.ouverte : Porte.choixPin, numeroMasque: session.numeroMasque));
+    state = AsyncData(EtatAuth(
+      _estWeb ? Porte.ouverte : Porte.choixPin,
+      numeroMasque: session.numeroMasque,
+      compteId: session.compteId,
+    ));
   }
 
   Future<void> definirPin(String pin) async {
@@ -314,6 +326,7 @@ class AuthNotifier extends AsyncNotifier<EtatAuth> {
       state = AsyncData(EtatAuth(
         Porte.verrouillee,
         numeroMasque: etat.numeroMasque,
+        compteId: etat.compteId,
         pinLongueur: etat.pinLongueur,
         essaisPinRestants: etat.essaisPinRestants,
       ));
@@ -324,3 +337,14 @@ class AuthNotifier extends AsyncNotifier<EtatAuth> {
 /// Pas de nouvel essai automatique (Riverpod 3) : un stockage illisible
 /// mène tout de suite à Connexion au lieu d'un écran bloqué.
 final authProvider = AsyncNotifierProvider<AuthNotifier, EtatAuth>(AuthNotifier.new, retry: (_, _) => null);
+
+/// Compte de la session (PIN verrouillé compris) ; nul sans session ou tant
+/// qu'elle se charge. Ne change pas quand l'app se verrouille.
+final compteIdProvider = Provider<String?>(
+  (ref) => ref.watch(
+    authProvider.select((etat) => switch (etat) {
+      AsyncData(:final value) => value.compteId,
+      _ => null,
+    }),
+  ),
+);

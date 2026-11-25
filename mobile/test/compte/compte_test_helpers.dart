@@ -4,8 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prediction_hippique/data/local/session_store.dart';
 import 'package:prediction_hippique/data/remote/compte_api.dart';
 import 'package:prediction_hippique/data/remote/offres_api.dart';
+import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/screens/porte_screen.dart';
 import 'package:prediction_hippique/screens/profil_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_test_helpers.dart';
 
@@ -23,10 +25,15 @@ Future<void> pumpApp(
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
   final cle = GlobalKey<NavigatorState>();
   await tester.pumpWidget(
     ProviderScope(
-      overrides: overridesAuth(store: store, web: web, compte: compte, offres: offres, horloge: horloge ?? Horloge()),
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        ...overridesAuth(store: store, web: web, compte: compte, offres: offres, horloge: horloge ?? Horloge()),
+      ],
       child: MaterialApp(
         navigatorKey: cle,
         builder: (context, nav) => PorteScreen(application: nav!, navigatorKey: cle),

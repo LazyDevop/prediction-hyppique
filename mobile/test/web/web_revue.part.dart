@@ -43,6 +43,7 @@ class _StoreSansEcriture extends MemorySessionStore {
     required String accessToken,
     required String refreshToken,
     required String numeroMasque,
+    required String compteId,
   }) async =>
       throw Exception('stockage plein');
 }

@@ -139,6 +139,7 @@ class FauxAppairageApi implements AppairageApi {
             accessToken: 'demo-acces-${_jeton(16)}',
             refreshToken: 'demo-renouvellement-${_jeton(16)}',
             numeroMasque: masquerNumero(numero),
+            compteId: compteIdDemo(numero),
           ));
   }
 

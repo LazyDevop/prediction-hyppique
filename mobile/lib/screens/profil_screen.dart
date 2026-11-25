@@ -12,14 +12,34 @@ import '../widgets/settings_row.dart';
 import 'email_secours_screen.dart';
 import 'mes_appareils_screen.dart';
 import 'offres_screen.dart';
+import 'settings_screen.dart';
 
 const messageChargementProfil = 'Impossible de charger votre profil.';
 const messageProfilNonActualise = 'Profil non actualisé — réessayez';
 
+/// Route de Réglages, partagée avec l'en-tête web large : un écran déjà
+/// ouvert est retrouvé après une bascule large/étroit.
+const routeReglages = 'reglages';
+
+/// Posé par la coquille web large au-dessus de sa colonne de droite : son
+/// en-tête a déjà « Réglages ». Lu dans l'arbre (et non passé au
+/// constructeur) : un Profil ouvert change de pile à la bascule
+/// large/étroit.
+class CoquilleLarge extends InheritedWidget {
+  const CoquilleLarge({super.key, required super.child});
+
+  static bool contient(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CoquilleLarge>() != null;
+
+  @override
+  bool updateShouldNotify(CoquilleLarge oldWidget) => false;
+}
+
 /// Profil (story 8.4), ouvert depuis l'icône de compte d'Accueil : numéro,
 /// email de secours et son état, palier, CGU acceptées, Mes appareils,
-/// Offres (story 9.4), « Se déconnecter ». Duo et QR code sont absents tant
-/// que leurs stories ne sont pas livrées (jamais affichés désactivés).
+/// Offres (story 9.4), Réglages (hors coquille web large), « Se
+/// déconnecter ». Duo et QR code sont absents tant que leurs stories ne sont
+/// pas livrées (jamais affichés désactivés).
 class ProfilScreen extends ConsumerStatefulWidget {
   const ProfilScreen({super.key});
 
@@ -54,11 +74,16 @@ class _ProfilScreenState extends ConsumerState<ProfilScreen> {
     }
   }
 
-  Future<void> _ouvrir(Widget ecran) async {
+  Future<void> _ouvrir(Widget ecran, {String? nom}) async {
     if (_occupe) return;
     _occupe = true;
     try {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ecran));
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(name: nom),
+          builder: (_) => ecran,
+        ),
+      );
     } finally {
       _occupe = false;
     }
@@ -113,6 +138,8 @@ class _ProfilScreenState extends ConsumerState<ProfilScreen> {
           const BandeauStatut(fort: true, annonce: true, child: Text(messageChargementProfil)),
           const SizedBox(height: 10),
           CtaFantome(texte: 'Réessayer', onPressed: _charger),
+          // Réglages locaux : aucun réseau nécessaire.
+          ..._sectionReglages(),
         ] else if (profil == null)
           const Padding(
             padding: EdgeInsets.all(24),
@@ -137,6 +164,17 @@ class _ProfilScreenState extends ConsumerState<ProfilScreen> {
       ],
     );
   }
+
+  List<Widget> _sectionReglages() => [
+    if (!CoquilleLarge.contient(context)) ...[
+      const TitreSection('Réglages'),
+      LigneReglage(
+        libelle: 'Paramètres du moteur',
+        navigation: true,
+        onTap: () => _ouvrir(const SettingsScreen(), nom: routeReglages),
+      ),
+    ],
+  ];
 
   List<Widget> _contenu(ProfilCompte p, String numero, DateTime maintenant) {
     final email = p.email;
@@ -218,6 +256,7 @@ class _ProfilScreenState extends ConsumerState<ProfilScreen> {
           navigation: true,
           onTap: () => _ouvrir(OffresScreen(palier: p.palier)),
         ),
+      ..._sectionReglages(),
       const TitreSection('Sécurité'),
       LigneReglage(
         libelle: 'Mes appareils',

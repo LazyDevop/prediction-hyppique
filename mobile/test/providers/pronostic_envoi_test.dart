@@ -5,6 +5,7 @@ import 'package:prediction_hippique/models/engine_params.dart';
 import 'package:prediction_hippique/models/horse.dart';
 import 'package:prediction_hippique/models/performance.dart';
 import 'package:prediction_hippique/providers/horses_provider.dart';
+import 'package:prediction_hippique/providers/auth_provider.dart';
 import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/providers/pronostic_provider.dart';
 import 'package:prediction_hippique/providers/race_provider.dart';
@@ -41,7 +42,7 @@ void main() {
 
   ProviderContainer newContainer() {
     final container = ProviderContainer(overrides: [
-      sharedPreferencesProvider.overrideWithValue(prefs),
+      sharedPreferencesProvider.overrideWithValue(prefs), compteIdProvider.overrideWithValue('a'),
       pronosticsApiProvider.overrideWithValue(api),
       palierFixe(),
     ]);

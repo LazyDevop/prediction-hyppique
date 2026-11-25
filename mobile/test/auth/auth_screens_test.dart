@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prediction_hippique/data/local/session_store.dart';
 import 'package:prediction_hippique/data/remote/auth_api.dart';
 import 'package:prediction_hippique/providers/auth_provider.dart';
+import 'package:prediction_hippique/providers/params_provider.dart';
 import 'package:prediction_hippique/screens/connexion_screen.dart' show messageErreur;
 import 'package:prediction_hippique/screens/porte_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_test_helpers.dart';
 
 const _ctaCode = 'RECEVOIR LE CODE PAR SMS';
+
+Future<Override> _prefsVides() async {
+  SharedPreferences.setMockInitialValues({});
+  return sharedPreferencesProvider.overrideWithValue(await SharedPreferences.getInstance());
+}
 
 /// Même branchement que main.dart (porte via `builder`), avec un Accueil
 /// factice : pas d'appel réseau.
@@ -26,7 +34,10 @@ Future<void> _pumpApp(
   addTearDown(tester.view.reset);
   final cle = GlobalKey<NavigatorState>();
   await tester.pumpWidget(ProviderScope(
-    overrides: overridesAuth(store: store, web: web, horloge: horloge, api: api),
+    overrides: [
+      await _prefsVides(),
+      ...overridesAuth(store: store, web: web, horloge: horloge, api: api),
+    ],
     child: MaterialApp(
       navigatorKey: cle,
       builder: (context, nav) => PorteScreen(application: nav!, navigatorKey: cle),
@@ -411,7 +422,7 @@ void main() {
   testWidgets('erreur pendant la vérification du PIN : message, essai compté, pavé réactivé', (tester) async {
     final store = await storeAvecSession(pin: '4821');
     await tester.pumpWidget(ProviderScope(
-      overrides: overridesAuth(store: store, hasher: HasherEnPanne()),
+      overrides: [await _prefsVides(), ...overridesAuth(store: store, hasher: HasherEnPanne())],
       child: MaterialApp(builder: (context, nav) => PorteScreen(application: nav!), home: const Text('ACCUEIL')),
     ));
     await _attendre(tester);
