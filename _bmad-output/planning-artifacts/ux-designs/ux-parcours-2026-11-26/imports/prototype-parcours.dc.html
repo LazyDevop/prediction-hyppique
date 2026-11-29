@@ -1,0 +1,885 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Prototype parcours</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+body{margin:0;background:#05080F}
+a{color:#E7E4DA}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+button:disabled{cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #E8B33C;outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.scroll::-webkit-scrollbar{width:0}
+</style>
+</helmet>
+<div style="width:390px;height:844px;position:relative;overflow:hidden;background:#0B1120;color:#E7E4DA;font-family:Inter,'Segoe UI',Roboto,sans-serif;font-size:15px;line-height:1.4;display:flex;flex-direction:column">
+
+<!-- ============ ONGLETS ============ -->
+<sc-if value="{{ showTabs }}" hint-placeholder-val="{{ true }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column">
+
+<!-- ---- Onglet Courses ---- -->
+<sc-if value="{{ tabCourses }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;align-items:center;justify-content:space-between;padding:20px 16px 8px 20px">
+  <div style="display:flex;flex-direction:column">
+    <span style="font-family:'Space Grotesk',sans-serif;font-size:26px;font-weight:700;letter-spacing:-0.3px">Aujourd'hui</span>
+    <button style="display:flex;align-items:center;gap:6px;color:#9AA2B5;font-size:14px;min-height:28px" aria-label="Changer de date">jeu. 26 novembre
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    </button>
+  </div>
+  <button onClick="{{ openImport }}" aria-label="Importer ou saisir une course" style="width:48px;height:48px;border-radius:24px;border:1px solid rgba(255,255,255,.18);display:flex;align-items:center;justify-content:center">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+  </button>
+</div>
+<div style="display:flex;gap:8px;padding:6px 16px 10px 16px">
+  <sc-for list="{{ hippoChips }}" as="h" hint-placeholder-count="3">
+    <button onClick="{{ h.pick }}" style="{{ h.style }}">{{ h.label }}</button>
+  </sc-for>
+</div>
+<div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:0 16px 20px 16px;display:flex;flex-direction:column;gap:10px">
+  <sc-if value="{{ isVisitor }}" hint-placeholder-val="{{ true }}">
+    <button onClick="{{ openHier }}" style="display:flex;align-items:center;gap:12px;padding:14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.14)">
+      <div style="flex:1;display:flex;flex-direction:column;gap:2px">
+        <span style="font-weight:600">Notre pronostic d'hier face à l'arrivée</span>
+        <span style="color:#9AA2B5;font-size:13px">Prix de Vire, Vincennes. Sans compte.</span>
+      </div>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9AA2B5" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </button>
+  </sc-if>
+  <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:6px">PROCHAINS DÉPARTS</span>
+  <sc-for list="{{ courseRows }}" as="c" hint-placeholder-count="5">
+    <button onClick="{{ c.open }}" style="display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.10);min-height:64px">
+      <div style="display:flex;flex-direction:column;align-items:flex-start;width:58px">
+        <span class="num" style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700">{{ c.time }}</span>
+        <span style="{{ c.countStyle }}">{{ c.countdown }}</span>
+      </div>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+        <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.name }}</span>
+        <span style="color:#9AA2B5;font-size:13px">{{ c.code }} · {{ c.hippo }} · {{ c.meta }}</span>
+      </div>
+      <sc-if value="{{ c.suivie }}" hint-placeholder-val="{{ false }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#E7E4DA" stroke="#E7E4DA" stroke-width="1.5" role="img" aria-label="Course suivie"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
+      </sc-if>
+    </button>
+  </sc-for>
+  <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:10px">TERMINÉES</span>
+  <button onClick="{{ openHier }}" style="display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.10);min-height:56px">
+    <span class="num" style="width:58px;color:#9AA2B5;font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600">13:55</span>
+    <div style="flex:1;display:flex;flex-direction:column">
+      <span style="color:#C9CDD6">Prix de Bourgogne</span>
+      <span class="num" style="color:#9AA2B5;font-size:13px">Arrivée 3 - 7 - 11 · voir pronostic</span>
+    </div>
+  </button>
+</div>
+</sc-if>
+
+<!-- ---- Onglet Suivies ---- -->
+<sc-if value="{{ tabSuivies }}" hint-placeholder-val="{{ false }}">
+<div style="padding:20px 20px 8px 20px;font-family:'Space Grotesk',sans-serif;font-size:26px;font-weight:700">Suivies</div>
+<div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:4px 16px 20px 16px;display:flex;flex-direction:column;gap:10px">
+  <sc-if value="{{ isVisitor }}" hint-placeholder-val="{{ false }}">
+    <div style="padding:28px 16px;display:flex;flex-direction:column;gap:14px;align-items:center;text-align:center">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#9AA2B5" stroke-width="1.5" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
+      <span style="font-size:17px;font-weight:600">Gardez vos courses sous la main</span>
+      <span style="color:#9AA2B5">Suivez une course pour la retrouver ici, sur votre téléphone comme sur l'ordinateur, puis comparer le pronostic à l'arrivée.</span>
+      <button onClick="{{ signupSuivies }}" style="margin-top:6px;height:48px;padding:0 22px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700">Créer mon compte gratuit</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{ isConnected }}" hint-placeholder-val="{{ true }}">
+    <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5">À VENIR</span>
+    <sc-if value="{{ noFollowed }}" hint-placeholder-val="{{ false }}">
+      <span style="color:#9AA2B5;padding:8px 0">Touchez l'étoile d'une course pour la retrouver ici.</span>
+    </sc-if>
+    <sc-for list="{{ followedRows }}" as="c" hint-placeholder-count="1">
+      <button onClick="{{ c.open }}" style="display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.10);min-height:64px">
+        <div style="display:flex;flex-direction:column;width:58px">
+          <span class="num" style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700">{{ c.time }}</span>
+          <span style="{{ c.countStyle }}">{{ c.countdown }}</span>
+        </div>
+        <div style="flex:1;display:flex;flex-direction:column">
+          <span style="font-weight:600">{{ c.name }}</span>
+          <span style="color:#9AA2B5;font-size:13px">{{ c.code }} · {{ c.hippo }}</span>
+        </div>
+      </button>
+    </sc-for>
+    <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:10px">TERMINÉES</span>
+    <button onClick="{{ openHier }}" style="display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.10);min-height:56px">
+      <span style="width:58px;color:#9AA2B5;font-size:13px">Hier</span>
+      <div style="flex:1;display:flex;flex-direction:column">
+        <span style="color:#C9CDD6">Prix de Vire</span>
+        <span style="color:#9AA2B5;font-size:13px">Pronostic face à l'arrivée</span>
+      </div>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9AA2B5" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </button>
+  </sc-if>
+</div>
+</sc-if>
+
+<!-- ---- Onglet Compte ---- -->
+<sc-if value="{{ tabCompte }}" hint-placeholder-val="{{ false }}">
+<div style="padding:20px 20px 8px 20px;font-family:'Space Grotesk',sans-serif;font-size:26px;font-weight:700">Compte</div>
+<div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:4px 16px 20px 16px;display:flex;flex-direction:column;gap:6px">
+  <sc-if value="{{ isVisitor }}" hint-placeholder-val="{{ false }}">
+    <div style="padding:14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:10px">
+      <span style="font-size:17px;font-weight:600">Vous naviguez sans compte</span>
+      <span style="color:#9AA2B5">Le compte gratuit ajoute le pronostic du matin de chaque course et le suivi de vos courses. Un numéro de téléphone suffit.</span>
+      <button onClick="{{ signupCompte }}" style="height:48px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Créer mon compte gratuit</button>
+      <button onClick="{{ loginCompte }}" style="height:44px;text-align:center;text-decoration:underline">J'ai déjà un compte</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{ isConnected }}" hint-placeholder-val="{{ true }}">
+    <div style="padding:14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.14);display:flex;align-items:center;gap:12px">
+      <div style="flex:1;display:flex;flex-direction:column">
+        <span style="color:#9AA2B5;font-size:13px">Mon offre</span>
+        <span style="font-size:17px;font-weight:600">{{ tierLabel }}</span>
+        <span style="color:#9AA2B5;font-size:13px">{{ tierEnd }}</span>
+      </div>
+      <button onClick="{{ openOffresCompte }}" style="height:44px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.22);font-weight:600">Voir les offres</button>
+    </div>
+    <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding:14px 4px 2px 4px">SÉCURITÉ</span>
+    <sc-for list="{{ securityRows }}" as="r" hint-placeholder-count="3">
+      <button onClick="{{ r.tap }}" style="display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08)">
+        <span>{{ r.label }}</span><span style="color:#9AA2B5;font-size:14px">{{ r.value }}</span>
+      </button>
+    </sc-for>
+    <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding:14px 4px 2px 4px">CALCUL</span>
+    <button onClick="{{ openMoteur }}" style="display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08)">
+      <span>Réglages du moteur</span><span style="color:#9AA2B5;font-size:14px">{{ moteurValue }}</span>
+    </button>
+    <button onClick="{{ toastHors }}" style="display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08)">
+      <span>Bankroll et mise</span><span style="color:#9AA2B5;font-size:14px">{{ bankrollValue }}</span>
+    </button>
+    <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding:14px 4px 2px 4px">AIDE</span>
+    <button onClick="{{ toastHors }}" style="display:flex;align-items:center;min-height:52px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08)">Comment lire un pronostic</button>
+    <button onClick="{{ toastHors }}" style="display:flex;align-items:center;min-height:52px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08)">Jeu responsable</button>
+    <button onClick="{{ logout }}" style="margin-top:16px;height:48px;border-radius:10px;border:1px solid rgba(255,255,255,.22);text-align:center">Se déconnecter</button>
+  </sc-if>
+</div>
+</sc-if>
+
+<!-- ---- Barre d'onglets ---- -->
+<nav style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid rgba(255,255,255,.10);background:#0F1728;padding-bottom:8px">
+  <sc-for list="{{ tabItems }}" as="t" hint-placeholder-count="3">
+    <button onClick="{{ t.pick }}" aria-label="{{ t.label }}" style="{{ t.style }}">
+      <sc-if value="{{ t.isCourses }}" hint-placeholder-val="{{ false }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg></sc-if>
+      <sc-if value="{{ t.isSuivies }}" hint-placeholder-val="{{ false }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg></sc-if>
+      <sc-if value="{{ t.isCompte }}" hint-placeholder-val="{{ false }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"></path></svg></sc-if>
+      <span style="font-size:12px;font-weight:600">{{ t.label }}</span>
+    </button>
+  </sc-for>
+</nav>
+</div>
+</sc-if>
+
+<!-- ============ COURSE ============ -->
+<sc-if value="{{ showCourse }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0 6px">
+    <button onClick="{{ back }}" aria-label="Retour" style="width:48px;height:48px;display:flex;align-items:center;justify-content:center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <span style="color:#9AA2B5;font-size:14px">{{ course.code }} · {{ course.hippo }}</span>
+    <button onClick="{{ toggleFollow }}" aria-label="{{ followLabel }}" style="width:48px;height:48px;display:flex;align-items:center;justify-content:center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="{{ starFill }}" stroke="#E7E4DA" stroke-width="1.8" aria-hidden="true"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"></path></svg>
+    </button>
+  </div>
+  <div style="padding:0 20px 12px 20px;display:flex;flex-direction:column;gap:2px">
+    <span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700;letter-spacing:-0.2px">{{ course.name }}</span>
+    <span class="num" style="color:#9AA2B5;font-size:14px">Départ {{ course.time }} · <span style="{{ course.countStyle }}">{{ course.countdown }}</span> · {{ course.meta }}</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 16px;padding:4px;border-radius:12px;background:#0F1728;border:1px solid rgba(255,255,255,.08)">
+    <sc-for list="{{ courseTabs }}" as="t" hint-placeholder-count="3">
+      <button onClick="{{ t.pick }}" style="{{ t.style }}">
+        {{ t.label }}
+        <sc-if value="{{ t.locked }}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" role="img" aria-label="verrouillé"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 018 0v4"></path></svg></sc-if>
+      </button>
+    </sc-for>
+  </div>
+
+  <div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:14px 16px 24px 16px;display:flex;flex-direction:column;gap:10px">
+
+  <!-- Classement : visiteur -->
+  <sc-if value="{{ classVisitor }}" hint-placeholder-val="{{ false }}">
+    <div style="margin-top:8px;padding:20px 16px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:12px">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700">Le pronostic du matin est gratuit</span>
+      <span style="color:#B4BAC8">Créez votre compte en une minute pour voir le classement des 12 partants, et celui de toutes les courses du jour.</span>
+      <button onClick="{{ signupCourse }}" style="height:50px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Créer mon compte gratuit</button>
+      <button onClick="{{ openHier }}" style="height:44px;text-align:center;text-decoration:underline">Voir d'abord la course d'hier</button>
+    </div>
+    <span style="color:#9AA2B5;font-size:13px;text-align:center">Les partants restent consultables sans compte.</span>
+  </sc-if>
+
+  <!-- Classement : connecté -->
+  <sc-if value="{{ classConnected }}" hint-placeholder-val="{{ true }}">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+      <div style="display:flex;flex-direction:column">
+        <span style="font-weight:600;font-size:14px">{{ sourceLabel }}</span>
+        <span style="color:#9AA2B5;font-size:12px">{{ sourceSub }}</span>
+      </div>
+      <button onClick="{{ openAjuster }}" style="height:40px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+        Ajuster
+        <sc-if value="{{ lockAjuster }}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" role="img" aria-label="verrouillé"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 018 0v4"></path></svg></sc-if>
+      </button>
+    </div>
+    <div style="display:flex;gap:8px">
+      <sc-for list="{{ vueChips }}" as="v" hint-placeholder-count="2">
+        <button onClick="{{ v.pick }}" style="{{ v.style }}">{{ v.label }}
+          <sc-if value="{{ v.locked }}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" role="img" aria-label="verrouillé"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 018 0v4"></path></svg></sc-if>
+        </button>
+      </sc-for>
+    </div>
+
+    <sc-if value="{{ vuePronostic }}" hint-placeholder-val="{{ true }}">
+      <sc-for list="{{ rankRows }}" as="r" hint-placeholder-count="6">
+        <div style="{{ r.cardStyle }}">
+          <button onClick="{{ r.toggle }}" aria-expanded="{{ r.expanded }}" style="display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 12px;box-sizing:border-box">
+            <span class="num" style="width:16px;color:#9AA2B5;font-weight:600;text-align:center">{{ r.rank }}</span>
+            <span class="num" style="min-width:28px;height:28px;border-radius:6px;background:#E8B33C;color:#14100A;font-weight:700;display:flex;align-items:center;justify-content:center">{{ r.num }}</span>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+              <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+              <div style="height:4px;border-radius:2px;background:rgba(255,255,255,.08)"><div style="{{ r.barStyle }}"></div></div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end">
+              <span class="num" style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:700">{{ r.probTxt }}</span>
+              <span class="num" style="color:#9AA2B5;font-size:12px">cote {{ r.cote }}</span>
+            </div>
+          </button>
+          <sc-if value="{{ r.expanded }}" hint-placeholder-val="{{ false }}">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:2px 12px 12px 40px">
+              <div style="display:flex;flex-direction:column"><span style="color:#9AA2B5;font-size:12px">Dans les 3</span><span class="num" style="font-weight:600">{{ r.top3 }}</span></div>
+              <div style="display:flex;flex-direction:column"><span style="color:#9AA2B5;font-size:12px">Cote du marché</span><span class="num" style="font-weight:600">{{ r.marche }}</span></div>
+              <div style="display:flex;flex-direction:column"><span style="color:#9AA2B5;font-size:12px">5 dernières</span><span class="num" style="font-weight:600">{{ r.musique }}</span></div>
+            </div>
+          </sc-if>
+        </div>
+      </sc-for>
+      <button onClick="{{ teaserTap }}" style="margin-top:4px;padding:12px 14px;border-radius:10px;border:1px dashed rgba(255,255,255,.22);display:flex;align-items:center;gap:10px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA2B5" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 018 0v4"></path></svg>
+        <span style="flex:1;font-size:14px">{{ teaserText }}</span>
+      </button>
+    </sc-if>
+
+    <sc-if value="{{ vueValeur }}" hint-placeholder-val="{{ false }}">
+      <span style="color:#9AA2B5;font-size:13px">Chevaux que le modèle juge plus probables que leur cote ne le dit.</span>
+      <sc-for list="{{ valueRows }}" as="r" hint-placeholder-count="4">
+        <div style="padding:12px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;gap:12px">
+          <span class="num" style="min-width:28px;height:28px;border-radius:6px;background:#E8B33C;color:#14100A;font-weight:700;display:flex;align-items:center;justify-content:center">{{ r.num }}</span>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+            <span style="font-weight:600">{{ r.name }}</span>
+            <span class="num" style="color:#9AA2B5;font-size:12px">Modèle {{ r.probTxt }} · marché {{ r.marche }}</span>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end">
+            <span class="num" style="color:#3DD68C;font-weight:700">{{ r.valueTxt }}</span>
+            <span class="num" style="font-size:13px">mise {{ r.mise }}</span>
+          </div>
+        </div>
+      </sc-for>
+      <span style="color:#9AA2B5;font-size:12px">Mise en unités de votre bankroll (Compte, Bankroll et mise).</span>
+    </sc-if>
+    <span style="color:#9AA2B5;font-size:12px;text-align:center;padding-top:8px">Aucun modèle ne garantit un gain. Ne jouez que ce que vous pouvez perdre.</span>
+  </sc-if>
+
+  <!-- Partants -->
+  <sc-if value="{{ ctPartants }}" hint-placeholder-val="{{ false }}">
+    <sc-for list="{{ partantRows }}" as="p" hint-placeholder-count="8">
+      <div style="{{ p.rowStyle }}">
+        <span class="num" style="{{ p.badgeStyle }}">{{ p.num }}</span>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+          <span style="font-weight:600">{{ p.name }}</span>
+          <span style="color:#9AA2B5;font-size:12px">{{ p.info }}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end">
+          <span class="num" style="font-weight:600">{{ p.cote }}</span>
+          <span class="num" style="color:#9AA2B5;font-size:12px">{{ p.musique }}</span>
+        </div>
+      </div>
+    </sc-for>
+  </sc-if>
+
+  <!-- Paris -->
+  <sc-if value="{{ parisLocked }}" hint-placeholder-val="{{ false }}">
+    <div style="margin-top:8px;padding:20px 16px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:10px">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:19px;font-weight:700">Paris combinés et Multi</span>
+      <span style="color:#B4BAC8">Couplé, 2 sur 4, Trio, Tiercé, Quarté, Quinté et Multi : les combinaisons les plus probables, calculées sur votre téléphone.</span>
+      <span style="color:#9AA2B5;font-size:13px">Palier Expert</span>
+      <button onClick="{{ unlockParis }}" style="height:48px;border-radius:10px;border:1px solid rgba(255,255,255,.30);font-weight:700;text-align:center">Voir l'offre qui ouvre cet écran</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{ parisOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <sc-for list="{{ betChips }}" as="b" hint-placeholder-count="6">
+        <button onClick="{{ b.pick }}" style="{{ b.style }}">{{ b.label }}</button>
+      </sc-for>
+    </div>
+    <span style="color:#9AA2B5;font-size:13px">{{ betHint }}</span>
+    <sc-for list="{{ comboRows }}" as="c" hint-placeholder-count="3">
+      <div style="padding:12px 14px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;gap:12px">
+        <span class="num" style="width:16px;color:#9AA2B5;font-weight:600">{{ c.rank }}</span>
+        <div style="flex:1;display:flex;gap:6px;flex-wrap:wrap">
+          <sc-for list="{{ c.nums }}" as="n" hint-placeholder-count="2">
+            <span class="num" style="min-width:28px;height:28px;border-radius:6px;background:#E8B33C;color:#14100A;font-weight:700;display:flex;align-items:center;justify-content:center">{{ n.v }}</span>
+          </sc-for>
+        </div>
+        <span class="num" style="font-family:'Space Grotesk',sans-serif;font-weight:700">{{ c.prob }}</span>
+      </div>
+    </sc-for>
+    <span style="color:#9AA2B5;font-size:12px;text-align:center;padding-top:8px">Probabilités du modèle, pas des gains. Aucun modèle ne garantit un gain.</span>
+  </sc-if>
+  </div>
+</div>
+</sc-if>
+
+<!-- ============ HIER ============ -->
+<sc-if value="{{ showHier }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;padding:8px 6px 0 6px">
+    <button onClick="{{ back }}" aria-label="Retour" style="width:48px;height:48px;display:flex;align-items:center;justify-content:center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <span style="color:#9AA2B5;font-size:14px">Hier · R1 C4 · Vincennes</span>
+  </div>
+  <div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:0 20px 24px 20px;display:flex;flex-direction:column;gap:12px">
+    <span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">Prix de Vire</span>
+    <span style="color:#B4BAC8">Notre pronostic du matin, publié avant la course, face à l'arrivée officielle.</span>
+    <div style="display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);gap:0;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.12)">
+      <span style="padding:10px 8px;background:#0F1728;color:#9AA2B5;font-size:12px;font-weight:600">RANG</span>
+      <span style="padding:10px 8px;background:#0F1728;color:#9AA2B5;font-size:12px;font-weight:600">PRONOSTIC</span>
+      <span style="padding:10px 8px;background:#0F1728;color:#9AA2B5;font-size:12px;font-weight:600">ARRIVÉE</span>
+      <sc-for list="{{ hierRows }}" as="h" hint-placeholder-count="5">
+        <span class="num" style="padding:10px 8px;border-top:1px solid rgba(255,255,255,.08);font-weight:600">{{ h.rang }}</span>
+        <span class="num" style="padding:10px 8px;border-top:1px solid rgba(255,255,255,.08)">{{ h.prono }}</span>
+        <span class="num" style="{{ h.arrStyle }}">{{ h.arrivee }}</span>
+      </sc-for>
+    </div>
+    <span style="color:#9AA2B5;font-size:13px">En gras : chevaux du pronostic arrivés dans les 3 premiers. Un pronostic peut aussi se tromper ; on vous montre les deux.</span>
+    <sc-if value="{{ isVisitor }}" hint-placeholder-val="{{ true }}">
+      <button onClick="{{ signupHier }}" style="margin-top:8px;height:50px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Voir le pronostic d'aujourd'hui</button>
+      <span style="color:#9AA2B5;font-size:13px;text-align:center">Gratuit avec un compte</span>
+    </sc-if>
+  </div>
+</div>
+</sc-if>
+
+<!-- ============ OFFRES ============ -->
+<sc-if value="{{ showOffres }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;padding:8px 6px 0 6px">
+    <button onClick="{{ backOffres }}" aria-label="Retour" style="width:48px;height:48px;display:flex;align-items:center;justify-content:center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <span style="color:#9AA2B5;font-size:14px">Offres</span>
+  </div>
+  <div class="scroll" style="flex:1;min-height:0;overflow-y:auto;padding:0 16px 24px 16px;display:flex;flex-direction:column;gap:10px">
+    <span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700;padding:0 4px">{{ offresTitle }}</span>
+    <span style="color:#B4BAC8;padding:0 4px 6px 4px">{{ offresSub }}</span>
+    <sc-for list="{{ offerRows }}" as="o" hint-placeholder-count="4">
+      <button onClick="{{ o.pick }}" disabled="{{ o.disabled }}" style="{{ o.style }}">
+        <div style="flex:1;display:flex;flex-direction:column;gap:2px">
+          <span style="font-weight:700">{{ o.nom }}</span>
+          <span style="color:#9AA2B5;font-size:13px">{{ o.detail }}</span>
+          <span style="{{ o.noteStyle }}">{{ o.note }}</span>
+        </div>
+        <span class="num" style="font-family:'Space Grotesk',sans-serif;font-weight:700">{{ o.prix }}</span>
+      </button>
+    </sc-for>
+    <span style="color:#9AA2B5;font-size:12px;padding:8px 4px">Vous payez l'outil, jamais un pari. Aucun modèle ne garantit un gain.</span>
+  </div>
+</div>
+</sc-if>
+
+<!-- ============ PAIEMENT ============ -->
+<sc-if value="{{ showPaiement }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;padding:8px 6px 0 6px">
+    <button onClick="{{ backPaiement }}" aria-label="Retour" style="width:48px;height:48px;display:flex;align-items:center;justify-content:center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+    </button>
+    <span style="color:#9AA2B5;font-size:14px">Paiement</span>
+  </div>
+  <div style="flex:1;padding:0 20px 24px 20px;display:flex;flex-direction:column;gap:14px">
+    <span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">{{ offre.nom }}</span>
+    <span class="num" style="color:#B4BAC8">{{ offre.detail }} · {{ offre.prix }}</span>
+    <sc-if value="{{ payChoix }}" hint-placeholder-val="{{ true }}">
+      <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:6px">PAYER AVEC</span>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+        <sc-for list="{{ operateurs }}" as="op" hint-placeholder-count="2">
+          <button onClick="{{ op.pick }}" style="{{ op.style }}">{{ op.label }}</button>
+        </sc-for>
+      </div>
+      <label for="paynum" style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:6px">NUMÉRO MOBILE MONEY</label>
+      <input id="paynum" class="num" value="6 77 12 34 56" readonly style="height:50px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:#131C2E;color:#E7E4DA;font:inherit;font-size:17px;padding:0 14px">
+      <div style="flex:1"></div>
+      <button onClick="{{ payer }}" style="height:52px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Payer {{ offre.prix }}</button>
+    </sc-if>
+    <sc-if value="{{ payAttente }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:16px;border-radius:12px;border:2px solid #E7E4DA;display:flex;flex-direction:column;gap:8px">
+        <span style="font-weight:700">Paiement en attente de confirmation</span>
+        <span style="color:#B4BAC8">Validez la demande sur votre téléphone avec votre code {{ operateurLabel }}.</span>
+      </div>
+      <div style="flex:1"></div>
+      <button onClick="{{ confirmer }}" style="height:48px;border-radius:10px;border:1px solid rgba(255,255,255,.30);text-align:center">Démo : simuler la confirmation</button>
+    </sc-if>
+    <sc-if value="{{ payOk }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:16px;border-radius:12px;background:#131C2E;border:1px solid rgba(255,255,255,.22);display:flex;flex-direction:column;gap:6px">
+        <span style="font-weight:700">{{ offre.actif }}</span>
+        <span style="color:#B4BAC8">Reçu envoyé par SMS. Ajoutez un email de secours pour ne jamais perdre votre compte.</span>
+      </div>
+      <button onClick="{{ toastHors }}" style="height:44px;text-align:center;text-decoration:underline">Ajouter un email de secours</button>
+      <div style="flex:1"></div>
+      <button onClick="{{ finPaiement }}" style="height:52px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">{{ finLabel }}</button>
+    </sc-if>
+  </div>
+</div>
+</sc-if>
+
+<!-- ============ FEUILLES ============ -->
+<sc-if value="{{ sheetOpen }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;background:rgba(3,6,12,.72);display:flex;flex-direction:column;justify-content:flex-end">
+  <button onClick="{{ closeSheet }}" aria-label="Fermer" style="flex:1;width:100%"></button>
+  <div style="background:#131C2E;border-radius:16px 16px 0 0;border-top:1px solid rgba(255,255,255,.14);padding:10px 20px 28px 20px;display:flex;flex-direction:column;gap:12px">
+    <div style="align-self:center;width:40px;height:4px;border-radius:2px;background:rgba(255,255,255,.25)"></div>
+
+    <!-- Compte : numéro -->
+    <sc-if value="{{ authTel }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">{{ authTitle }}</span>
+      <span style="color:#B4BAC8">{{ authReason }}</span>
+      <label for="tel" style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5">NUMÉRO DE TÉLÉPHONE</label>
+      <div style="display:flex;gap:8px">
+        <span style="height:50px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.22);display:flex;align-items:center">+237</span>
+        <input id="tel" class="num" value="6 77 12 34 56" readonly style="flex:1;min-width:0;height:50px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:#0F1728;color:#E7E4DA;font:inherit;font-size:17px;padding:0 14px">
+      </div>
+      <sc-if value="{{ authSignup }}" hint-placeholder-val="{{ true }}">
+        <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;color:#C9CDD6;min-height:44px;cursor:pointer">
+          <input type="checkbox" checked="{{ cgu }}" onChange="{{ toggleCgu }}" style="width:20px;height:20px;margin:2px 0 0 0;accent-color:#E8B33C">
+          <span>J'accepte les conditions d'utilisation et de vente et la politique de confidentialité.</span>
+        </label>
+      </sc-if>
+      <button onClick="{{ sendCode }}" disabled="{{ telDisabled }}" style="{{ telBtnStyle }}">Recevoir le code par SMS</button>
+      <button onClick="{{ closeSheet }}" style="height:44px;text-align:center;color:#B4BAC8">Plus tard</button>
+    </sc-if>
+
+    <!-- Compte : code -->
+    <sc-if value="{{ authCode }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">Code reçu par SMS</span>
+      <span class="num" style="color:#B4BAC8">Envoyé au +237 6 77 12 34 56</span>
+      <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px">
+        <sc-for list="{{ codeDigits }}" as="d" hint-placeholder-count="6">
+          <span class="num" style="height:54px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:#0F1728;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:600">{{ d.v }}</span>
+        </sc-for>
+      </div>
+      <span style="color:#9AA2B5;font-size:13px">Démo : code prérempli.</span>
+      <button onClick="{{ validCode }}" style="height:50px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Valider</button>
+      <button onClick="{{ backTel }}" style="height:44px;text-align:center;color:#B4BAC8">Modifier le numéro</button>
+    </sc-if>
+
+    <!-- Compte : PIN -->
+    <sc-if value="{{ authPin }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;text-align:center">{{ pinTitle }}</span>
+      <span style="color:#B4BAC8;text-align:center">Il protège l'app sur ce téléphone. Il vous sera demandé à chaque retour.</span>
+      <div style="display:flex;justify-content:center;gap:14px;padding:6px 0" aria-label="{{ pinAria }}">
+        <sc-for list="{{ pinDots }}" as="p" hint-placeholder-count="4">
+          <span style="{{ p.style }}"></span>
+        </sc-for>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+        <sc-for list="{{ pinKeys }}" as="k" hint-placeholder-count="12">
+          <button onClick="{{ k.tap }}" aria-label="{{ k.aria }}" style="{{ k.style }}">{{ k.label }}</button>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <!-- Importer -->
+    <sc-if value="{{ sheetImport }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">Ajouter une course</span>
+      <button onClick="{{ importAction }}" style="display:flex;align-items:center;gap:14px;min-height:64px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,255,255,.14)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"></rect><circle cx="12" cy="13" r="3.5"></circle><path d="M8 6l1.5-2h5L16 6"></path></svg>
+        <div style="flex:1;display:flex;flex-direction:column"><span style="font-weight:600">Photo ou PDF d'un programme</span><span style="color:#9AA2B5;font-size:13px">Les partants sont lus, vous vérifiez</span></div>
+      </button>
+      <button onClick="{{ importAction }}" style="display:flex;align-items:center;gap:14px;min-height:64px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,255,255,.14)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#E7E4DA" stroke-width="1.8" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>
+        <div style="flex:1;display:flex;flex-direction:column"><span style="font-weight:600">Saisir une course à la main</span><span style="color:#9AA2B5;font-size:13px">Hippodrome, distance, chevaux</span></div>
+      </button>
+      <sc-if value="{{ lockImport }}" hint-placeholder-val="{{ false }}">
+        <span style="color:#9AA2B5;font-size:13px">Palier Turfiste. Toucher une option ouvre l'offre correspondante.</span>
+      </sc-if>
+    </sc-if>
+
+    <!-- Ajuster -->
+    <sc-if value="{{ sheetAjuster }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">Ajuster la course</span>
+      <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5">TERRAIN</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <sc-for list="{{ terrainChips }}" as="t" hint-placeholder-count="4">
+          <button onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.label }}</button>
+        </sc-for>
+      </div>
+      <span style="font-size:12px;font-weight:600;letter-spacing:.8px;color:#9AA2B5;padding-top:4px">NON-PARTANTS</span>
+      <div class="scroll" style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column">
+        <sc-for list="{{ npRows }}" as="n" hint-placeholder-count="6">
+          <label style="display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer">
+            <input type="checkbox" checked="{{ n.np }}" onChange="{{ n.toggle }}" style="width:20px;height:20px;margin:0;accent-color:#E8B33C">
+            <span class="num" style="width:22px;color:#9AA2B5">{{ n.num }}</span>
+            <span>{{ n.name }}</span>
+          </label>
+        </sc-for>
+      </div>
+      <button onClick="{{ recalculer }}" style="height:50px;border-radius:10px;background:#E8B33C;color:#14100A;font-weight:700;text-align:center">Recalculer</button>
+    </sc-if>
+  </div>
+</div>
+</sc-if>
+
+<!-- ============ TOAST ============ -->
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+  <div role="status" style="position:absolute;left:16px;right:16px;bottom:84px;padding:12px 14px;border-radius:10px;background:#E7E4DA;color:#0B1120;font-weight:600;font-size:14px">{{ toast }}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"palier":{"editor":"enum","options":["visiteur","gratuit","turfiste","expert"],"default":"visiteur","section":"Démo"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      tier: props.palier || 'visiteur', screen: 'tabs', prev: 'tabs', tab: 'courses', hippo: 'Tous',
+      courseId: 'r1c4', ctab: 'classement', vue: 'prono', expanded: null,
+      sheet: null, authStep: 'tel', authMode: 'signup', authReason: '', cgu: false, pin: 0, pinConfirm: false, pending: null,
+      unlock: null, offreId: null, payStep: 'choix', op: 'mtn', offresFrom: 'tabs',
+      followed: {}, terrain: 'Bon', np: {}, ajuste: false, bet: 'couple', toast: ''
+    };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.palier !== this.props.palier) this.setState({ tier: this.props.palier || 'visiteur' });
+  }
+  rank(t) { return { visiteur: 0, gratuit: 1, turfiste: 2, expert: 3 }[t] || 0; }
+  say(msg) {
+    this.setState({ toast: msg });
+    clearTimeout(this._t);
+    this._t = setTimeout(() => this.setState({ toast: '' }), 2600);
+  }
+  pct(p) { return (p * 100).toFixed(1).replace('.', ',') + ' %'; }
+  dec(x) { return x.toFixed(1).replace('.', ','); }
+
+  askAccount(reason, pending, mode) {
+    this.setState({ sheet: 'auth', authStep: 'tel', authMode: mode || 'signup', authReason: reason, cgu: false, pin: 0, pinConfirm: false, pending: pending || null });
+  }
+  finishAuth() {
+    const p = this.state.pending;
+    const s = { tier: this.rank(this.state.tier) >= 1 ? this.state.tier : 'gratuit', sheet: null, pin: 0, pinConfirm: false, pending: null };
+    if (p && p.type === 'follow') {
+      s.followed = Object.assign({}, this.state.followed, { [p.id]: true });
+      this.setState(s); this.say('Compte créé. Course suivie.'); return;
+    }
+    if (p && p.type === 'offres') {
+      s.screen = 'offres'; s.unlock = p.ctx; s.offresFrom = this.state.screen; s.offreId = null;
+      this.setState(s); return;
+    }
+    if (p && p.type === 'course') {
+      s.screen = 'course'; s.ctab = 'classement'; s.vue = 'prono';
+      this.setState(s); this.say('Compte créé. Voici le pronostic du matin.'); return;
+    }
+    if (p && p.type === 'suivies') { s.tab = 'suivies'; this.setState(s); this.say('Compte créé.'); return; }
+    this.setState(s);
+    this.say(this.state.authMode === 'login' ? 'Connecté.' : 'Compte créé.');
+  }
+  needs(ctx) {
+    const req = { valeur: 'turfiste', ajuster: 'turfiste', import: 'turfiste', paris: 'expert', h10: 'expert', h15: 'turfiste', moteur: 'expert' }[ctx];
+    return req;
+  }
+  unlock(ctx) {
+    if (this.state.tier === 'visiteur') {
+      this.askAccount("Créez d'abord votre compte gratuit, puis choisissez l'offre.", { type: 'offres', ctx: ctx });
+      return;
+    }
+    this.setState({ screen: 'offres', unlock: ctx, offresFrom: this.state.screen, sheet: null, offreId: null });
+  }
+  openCourse(id) { this.setState({ screen: 'course', courseId: id, ctab: 'classement', vue: 'prono', expanded: null, np: {}, ajuste: false, terrain: 'Bon' }); }
+
+  renderVals() {
+    const st = this.state;
+    const r = this.rank(st.tier);
+    const visitor = r === 0;
+
+    const courses = [
+      { id: 'r1c4', time: '14:35', countdown: 'dans 9 min', soon: true, code: 'R1 C4', hippo: 'Vincennes', name: 'Prix de la Sarthe', meta: 'Attelé · 2 100 m · 12 partants' },
+      { id: 'r2c3', time: '14:50', countdown: 'dans 24 min', soon: false, code: 'R2 C3', hippo: 'Chantilly', name: 'Prix de Meautry', meta: 'Plat · 1 400 m · 10 partants' },
+      { id: 'r1c5', time: '15:10', countdown: 'dans 44 min', soon: false, code: 'R1 C5', hippo: 'Vincennes', name: 'Prix de la Mayenne', meta: 'Attelé · 2 700 m · 16 partants' },
+      { id: 'r2c4', time: '15:25', countdown: 'dans 59 min', soon: false, code: 'R2 C4', hippo: 'Chantilly', name: 'Prix des Lilas', meta: 'Plat · 1 600 m · 13 partants' },
+      { id: 'r1c6', time: '15:50', countdown: 'à 15:50', soon: false, code: 'R1 C6', hippo: 'Vincennes', name: 'Prix du Morvan', meta: 'Monté · 2 175 m · 14 partants' },
+      { id: 'r2c5', time: '16:25', countdown: 'à 16:25', soon: false, code: 'R2 C5', hippo: 'Chantilly', name: 'Prix de Senlis', meta: 'Plat · 2 000 m · 11 partants' }
+    ];
+    const deco = (c) => Object.assign({}, c, {
+      open: () => this.openCourse(c.id),
+      suivie: !!st.followed[c.id],
+      countStyle: c.soon ? 'font-size:12px;font-weight:600;color:#E8B33C' : 'font-size:12px;color:#9AA2B5'
+    });
+    const courseRows = courses.filter((c) => st.hippo === 'Tous' || c.hippo === st.hippo).map(deco);
+    const followedRows = courses.filter((c) => st.followed[c.id]).map(deco);
+    const course = deco(courses.find((c) => c.id === st.courseId) || courses[0]);
+
+    const chip = (on) => on
+      ? 'height:36px;padding:0 14px;border-radius:18px;background:#E7E4DA;color:#0B1120;font-weight:600;font-size:14px;display:flex;align-items:center;gap:6px'
+      : 'height:36px;padding:0 14px;border-radius:18px;border:1px solid rgba(255,255,255,.18);color:#E7E4DA;font-size:14px;display:flex;align-items:center;gap:6px';
+    const hippoChips = ['Tous', 'Vincennes', 'Chantilly'].map((h) => ({ label: h, style: chip(st.hippo === h), pick: () => this.setState({ hippo: h }) }));
+
+    const tabItems = [['courses', 'Courses'], ['suivies', 'Suivies'], ['compte', 'Compte']].map(([id, label]) => ({
+      label, isCourses: id === 'courses', isSuivies: id === 'suivies', isCompte: id === 'compte',
+      pick: () => this.setState({ tab: id }),
+      style: 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:60px;width:100%;'
+        + (st.tab === id ? 'color:#E7E4DA;box-shadow:inset 0 2px 0 #E7E4DA' : 'color:#8B93A7')
+    }));
+
+    // Chevaux
+    const horses = [
+      { num: 3, name: 'Foudre Noire', p: 0.246, cote: 5.3, top3: 0.55, musique: '1a 2a 1a 4a Da', info: '5 ans · H · 2 100 m' },
+      { num: 7, name: 'Tonnerre Sacré', p: 0.171, cote: 4.1, top3: 0.46, musique: '2a 1a 3a 2a 5a', info: '7 ans · H' },
+      { num: 1, name: 'Iris du Bocage', p: 0.134, cote: 9.0, top3: 0.39, musique: '3a 4a 1a 6a 2a', info: '6 ans · F' },
+      { num: 11, name: 'Flamme Vive', p: 0.102, cote: 12.0, top3: 0.31, musique: '5a 2a 7a 1a 3a', info: '5 ans · F' },
+      { num: 5, name: "Quick d'Aunou", p: 0.090, cote: 7.5, top3: 0.28, musique: '4a Da 3a 2a 6a', info: '8 ans · H' },
+      { num: 9, name: 'Rubis des Prés', p: 0.077, cote: 15.0, top3: 0.24, musique: '6a 3a 4a 5a 2a', info: '6 ans · H' },
+      { num: 2, name: 'Sirius Bleu', p: 0.061, cote: 11.0, top3: 0.20, musique: '7a 5a 2a Da 4a', info: '9 ans · H' },
+      { num: 8, name: 'Ondine Mesloise', p: 0.044, cote: 28.0, top3: 0.15, musique: '8a 6a 9a 3a 0a', info: '4 ans · F' },
+      { num: 4, name: 'Vent de Loire', p: 0.031, cote: 22.0, top3: 0.11, musique: '9a 7a Da 8a 5a', info: '6 ans · H' },
+      { num: 6, name: 'Hermine Dorée', p: 0.022, cote: 35.0, top3: 0.08, musique: 'Da 9a 6a 0a 7a', info: '5 ans · F' },
+      { num: 10, name: 'Brume de Mai', p: 0.014, cote: 45.0, top3: 0.05, musique: '0a Da 8a 9a 0a', info: '7 ans · F' },
+      { num: 12, name: 'Comète Grise', p: 0.008, cote: 60.0, top3: 0.03, musique: '0a 0a Da 9a 0a', info: '10 ans · H' }
+    ];
+    const total = horses.reduce((s, h) => s + h.p, 0);
+    const active = horses.filter((h) => !st.np[h.num]);
+    const rest = active.reduce((s, h) => s + h.p, 0);
+    const k = st.ajuste && rest > 0 ? total / rest : 1;
+    const ranked = (st.ajuste ? active : horses).map((h) => Object.assign({}, h, { pp: h.p * (st.ajuste ? k : 1) })).sort((a, b) => b.pp - a.pp);
+    const maxP = ranked.length ? ranked[0].pp : 1;
+    const rankRows = ranked.map((h, i) => {
+      const open = st.expanded === h.num;
+      return {
+        rank: i + 1, num: h.num, name: h.name, probTxt: this.pct(h.pp), cote: this.dec(h.cote),
+        top3: this.pct(Math.min(h.top3 * (st.ajuste ? k : 1), 0.99)), marche: this.pct(1 / h.cote), musique: h.musique,
+        expanded: open,
+        toggle: () => this.setState({ expanded: open ? null : h.num }),
+        barStyle: 'height:4px;border-radius:2px;background:' + (i === 0 ? '#E8B33C' : '#8B93A7') + ';width:' + Math.round(h.pp / maxP * 100) + '%',
+        cardStyle: 'border-radius:12px;background:#131C2E;border:1px solid ' + (i === 0 ? '#E8B33C' : 'rgba(255,255,255,.10)')
+      };
+    });
+    const valueRows = ranked.map((h) => Object.assign({}, h, { v: h.pp * h.cote - 1 }))
+      .filter((h) => h.v > 0.1).sort((a, b) => b.v - a.v)
+      .map((h) => ({ num: h.num, name: h.name, probTxt: this.pct(h.pp), marche: this.pct(1 / h.cote), valueTxt: '+' + Math.round(h.v * 100) + ' %', mise: this.dec(Math.max(0.2, h.v * h.pp * 60)) + ' u' }));
+    const partantRows = horses.slice().sort((a, b) => a.num - b.num).map((h) => {
+      const out = st.ajuste && st.np[h.num];
+      return {
+        num: h.num, name: h.name + (out ? ' · non-partant' : ''), info: h.info, cote: this.dec(h.cote), musique: h.musique,
+        rowStyle: 'display:flex;align-items:center;gap:12px;min-height:56px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.08);' + (out ? 'opacity:.5' : ''),
+        badgeStyle: 'min-width:28px;height:28px;border-radius:6px;font-weight:700;display:flex;align-items:center;justify-content:center;' + (out ? 'border:1px solid rgba(255,255,255,.3);color:#9AA2B5' : 'background:#E8B33C;color:#14100A')
+      };
+    });
+    const npRows = horses.slice().sort((a, b) => a.num - b.num).map((h) => ({
+      num: h.num, name: h.name, np: !!st.np[h.num],
+      toggle: () => this.setState({ np: Object.assign({}, st.np, { [h.num]: !st.np[h.num] }) })
+    }));
+
+    const ctLock = { classement: false, partants: false, paris: r < 3 };
+    const courseTabs = [['classement', 'Classement'], ['partants', 'Partants'], ['paris', 'Paris']].map(([id, label]) => ({
+      label, locked: ctLock[id] && !visitor,
+      pick: () => this.setState({ ctab: id }),
+      style: 'height:40px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:5px;font-size:14px;font-weight:600;text-align:center;'
+        + (st.ctab === id ? 'background:#E7E4DA;color:#0B1120' : 'color:#B4BAC8')
+    }));
+    const vueChips = [['prono', 'Pronostic', false], ['valeur', 'Valeur', r < 2]].map(([id, label, locked]) => ({
+      label, locked,
+      pick: () => locked ? this.unlock('valeur') : this.setState({ vue: id }),
+      style: chip(st.vue === id)
+    }));
+
+    const sources = {
+      gratuit: ['Pronostic du matin · 9 h 00', 'Modèle en cours d\'évaluation'],
+      turfiste: ['Pronostic H-15 · 14 h 20', 'Modèle en cours d\'évaluation'],
+      expert: ['Pronostic H-10 · 14 h 25', 'Modèle en cours d\'évaluation · mode expert dans ⋮']
+    };
+    const src = sources[st.tier] || sources.gratuit;
+    const nNp = Object.keys(st.np).filter((x) => st.np[x]).length;
+    const sourceLabel = st.ajuste ? 'Ajusté sur votre téléphone' : src[0];
+    const sourceSub = st.ajuste ? ('Terrain ' + st.terrain.toLowerCase() + (nNp ? ' · ' + nNp + ' non-partant' + (nNp > 1 ? 's' : '') : '')) : src[1];
+    const teaserCtx = r < 2 ? 'h15' : 'h10';
+    const teaserText = r >= 3 ? 'Pronostic H-10 : vous voyez la dernière version.' : (r < 2 ? 'Le classement a changé à H-15 pour 2 chevaux · Turfiste' : 'Le classement a changé à H-10 pour 3 chevaux · Expert');
+
+    const bets = {
+      couple: ['Couplé', 'Les 2 premiers, dans n\'importe quel ordre.', [[3, 7], [3, 1], [7, 1]], ['7,9 %', '6,1 %', '4,4 %']],
+      deux4: ['2 sur 4', '2 chevaux parmi les 4 premiers.', [[3, 7], [3, 1], [3, 11]], ['38,2 %', '33,5 %', '28,9 %']],
+      trio: ['Trio', 'Les 3 premiers, dans n\'importe quel ordre.', [[3, 7, 1], [3, 7, 11], [3, 7, 5]], ['3,1 %', '2,4 %', '2,1 %']],
+      quarte: ['Quarté', 'Les 4 premiers.', [[3, 7, 1, 11], [3, 7, 1, 5], [3, 7, 11, 5]], ['0,9 %', '0,8 %', '0,6 %']],
+      quinte: ['Quinté', 'Les 5 premiers.', [[3, 7, 1, 11, 5], [3, 7, 1, 11, 9], [3, 7, 1, 5, 9]], ['0,3 %', '0,2 %', '0,2 %']],
+      multi: ['Multi', 'Chevaux qui peuvent constituer l\'arrivée, avec la confiance.', [[3, 7, 1, 11]], ['Confiance moyenne']]
+    };
+    const betChips = Object.keys(bets).map((id) => ({ label: bets[id][0], style: chip(st.bet === id), pick: () => this.setState({ bet: id }) }));
+    const b = bets[st.bet];
+    const comboRows = b[2].map((nums, i) => ({ rank: i + 1, nums: nums.map((v) => ({ v })), prob: b[3][i] }));
+
+    const hierRows = [
+      { rang: '1', prono: '6 Éclair du Lys', arrivee: '6 Éclair du Lys', hit: true },
+      { rang: '2', prono: '2 Nuit Câline', arrivee: '9 Roi des Ondes', hit: false },
+      { rang: '3', prono: '9 Roi des Ondes', arrivee: '2 Nuit Câline', hit: true },
+      { rang: '4', prono: '4 Bel Ami Gris', arrivee: '12 Lune Rousse', hit: false },
+      { rang: '5', prono: '12 Lune Rousse', arrivee: '4 Bel Ami Gris', hit: false }
+    ].map((h, i) => Object.assign({}, h, { arrStyle: 'padding:10px 8px;border-top:1px solid rgba(255,255,255,.08);' + (i < 3 && ['6', '2', '9'].includes(h.arrivee.split(' ')[0]) ? 'font-weight:700' : 'color:#B4BAC8') }));
+
+    // Offres
+    const ctxInfo = {
+      valeur: ['Valeur et mise suggérée', 'turfiste'], ajuster: ['Ajuster la course', 'turfiste'], import: ['Importer ou saisir une course', 'turfiste'],
+      paris: ['Paris combinés et Multi', 'expert'], h10: ['Pronostic H-10', 'expert'], h15: ['Pronostics H-60 à H-15', 'turfiste'], moteur: ['Réglages du moteur', 'expert']
+    };
+    const ci = st.unlock ? ctxInfo[st.unlock] : null;
+    const reqRank = ci ? this.rank(ci[1]) : 0;
+    const offers = [
+      { id: 'turf-sem', palier: 'turfiste', nom: 'Pass semaine Turfiste', detail: '7 jours', prix: '[PRIX]', actif: 'Turfiste actif jusqu\'au 3 décembre' },
+      { id: 'turf-mois', palier: 'turfiste', nom: 'Turfiste mensuel', detail: '30 jours', prix: '[PRIX]', actif: 'Turfiste actif jusqu\'au 26 décembre' },
+      { id: 'exp-jour', palier: 'expert', nom: 'Pass journée Expert', detail: '24 heures', prix: '[PRIX]', actif: 'Expert actif jusqu\'à demain 14 h 30' },
+      { id: 'exp-mois', palier: 'expert', nom: 'Expert mensuel', detail: '30 jours', prix: '[PRIX]', actif: 'Expert actif jusqu\'au 26 décembre' }
+    ];
+    const offerRows = offers.map((o) => {
+      const opens = !ci || this.rank(o.palier) >= reqRank;
+      const owned = this.rank(o.palier) <= r;
+      return {
+        nom: o.nom, detail: o.detail, prix: o.prix,
+        note: owned ? 'Déjà inclus dans votre offre' : (ci ? (opens ? 'Ouvre : ' + ci[0] : 'N\'ouvre pas cet écran') : (o.palier === 'expert' ? 'Tout Turfiste, plus H-10, paris combinés, Multi, moteur' : 'Pronostics jusqu\'à H-15, valeur et mise, ajuster, importer')),
+        noteStyle: 'font-size:13px;' + (opens && !owned ? 'color:#E7E4DA;font-weight:600' : 'color:#9AA2B5'),
+        disabled: owned,
+        pick: () => this.setState({ screen: 'paiement', offreId: o.id, payStep: 'choix' }),
+        style: 'display:flex;align-items:center;gap:12px;padding:14px;border-radius:12px;background:#0F1728;min-height:72px;'
+          + (owned ? 'border:1px solid rgba(255,255,255,.08);opacity:.55' : (opens && ci ? 'border:2px solid #E7E4DA' : 'border:1px solid rgba(255,255,255,.14)'))
+      };
+    });
+    const offre = offers.find((o) => o.id === st.offreId) || offers[0];
+    const operateurs = [['mtn', 'MTN MoMo'], ['orange', 'Orange Money']].map(([id, label]) => ({
+      label, pick: () => this.setState({ op: id }),
+      style: 'height:52px;border-radius:10px;text-align:center;font-weight:600;' + (st.op === id ? 'background:#E7E4DA;color:#0B1120' : 'border:1px solid rgba(255,255,255,.22)')
+    }));
+
+    // PIN
+    const pinDots = [0, 1, 2, 3].map((i) => ({ style: 'width:14px;height:14px;border-radius:7px;' + (i < st.pin ? 'background:#E7E4DA' : 'border:1.5px solid rgba(255,255,255,.4)') }));
+    const press = () => {
+      const n = st.pin + 1;
+      if (n < 4) { this.setState({ pin: n }); return; }
+      if (!st.pinConfirm) { this.setState({ pin: 4 }); setTimeout(() => this.setState({ pin: 0, pinConfirm: true }), 220); return; }
+      this.setState({ pin: 4 }); setTimeout(() => this.finishAuth(), 220);
+    };
+    const keyStyle = 'height:54px;border-radius:10px;background:#0F1728;border:1px solid rgba(255,255,255,.14);font-size:22px;font-weight:600;text-align:center';
+    const pinKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'Effacer'].map((l) => ({
+      label: l, aria: l || 'vide',
+      tap: l === '' ? () => {} : (l === 'Effacer' ? () => this.setState({ pin: Math.max(0, st.pin - 1) }) : press),
+      style: l === '' ? 'height:54px;visibility:hidden' : (l === 'Effacer' ? 'height:54px;font-size:14px;text-align:center;color:#B4BAC8' : keyStyle)
+    }));
+
+    const terrainChips = ['Bon', 'Souple', 'Collant', 'Lourd'].map((t) => ({ label: t, style: chip(st.terrain === t), pick: () => this.setState({ terrain: t }) }));
+
+    const tierLabels = { gratuit: 'Gratuit', turfiste: 'Turfiste', expert: 'Expert' };
+    const telDisabled = st.authMode === 'signup' && !st.cgu;
+    const hors = () => this.say('Écran hors de cette maquette.');
+
+    return {
+      isVisitor: visitor, isConnected: !visitor,
+      showTabs: st.screen === 'tabs', showCourse: st.screen === 'course', showHier: st.screen === 'hier', showOffres: st.screen === 'offres', showPaiement: st.screen === 'paiement',
+      tabCourses: st.tab === 'courses', tabSuivies: st.tab === 'suivies', tabCompte: st.tab === 'compte',
+      hippoChips, courseRows, followedRows, noFollowed: followedRows.length === 0, tabItems,
+      openImport: () => this.setState({ sheet: 'import' }),
+      openHier: () => this.setState({ screen: 'hier', prev: st.screen }),
+      signupSuivies: () => this.askAccount('Pour suivre vos courses sur tous vos appareils.', { type: 'suivies' }),
+      signupCompte: () => this.askAccount('Pronostic du matin de chaque course et suivi de vos courses, gratuitement.'),
+      loginCompte: () => this.askAccount('Avec le numéro de votre compte.', null, 'login'),
+      signupCourse: () => this.askAccount('Le pronostic du matin de cette course et de toutes les courses du jour.', { type: 'course' }),
+      signupHier: () => this.askAccount('Le pronostic du matin de toutes les courses du jour.', { type: 'course' }),
+      tierLabel: tierLabels[st.tier] || 'Gratuit',
+      tierEnd: st.tier === 'gratuit' ? 'Pronostic du matin, consultation' : 'Actif jusqu\'au 3 décembre',
+      openOffresCompte: () => this.setState({ screen: 'offres', unlock: null, offresFrom: 'tabs' }),
+      securityRows: [
+        { label: 'Code PIN', value: 'Modifier', tap: hors },
+        { label: 'Mes appareils', value: '1 sur 2', tap: hors },
+        { label: 'Connecter un ordinateur', value: 'QR code', tap: hors },
+        { label: 'Email de secours', value: 'À ajouter', tap: hors }
+      ],
+      moteurValue: r >= 3 ? 'Par défaut' : 'Expert',
+      bankrollValue: r >= 2 ? '100 u · ¼ Kelly' : 'Turfiste',
+      openMoteur: () => r >= 3 ? hors() : this.unlock('moteur'),
+      toastHors: hors,
+      logout: () => { this.setState({ tier: 'visiteur', tab: 'courses', followed: {} }); this.say('Déconnecté.'); },
+
+      course, courseTabs,
+      back: () => this.setState({ screen: st.screen === 'hier' ? (st.prev || 'tabs') : 'tabs' }),
+      followLabel: st.followed[course.id] ? 'Ne plus suivre' : 'Suivre la course',
+      starFill: st.followed[course.id] ? '#E7E4DA' : 'none',
+      toggleFollow: () => {
+        if (visitor) { this.askAccount('Pour retrouver cette course dans Suivies.', { type: 'follow', id: course.id }); return; }
+        const on = !st.followed[course.id];
+        this.setState({ followed: Object.assign({}, st.followed, { [course.id]: on }) });
+        this.say(on ? 'Course suivie : retrouvez-la dans Suivies.' : 'Course retirée de Suivies.');
+      },
+      classVisitor: st.ctab === 'classement' && visitor,
+      classConnected: st.ctab === 'classement' && !visitor,
+      sourceLabel, sourceSub,
+      lockAjuster: r < 2,
+      openAjuster: () => r < 2 ? this.unlock('ajuster') : this.setState({ sheet: 'ajuster' }),
+      vueChips, vuePronostic: st.vue === 'prono' || r < 2, vueValeur: st.vue === 'valeur' && r >= 2,
+      rankRows, valueRows, teaserText,
+      teaserTap: () => r >= 3 ? null : this.unlock(teaserCtx),
+      ctPartants: st.ctab === 'partants', partantRows,
+      parisLocked: st.ctab === 'paris' && r < 3, parisOpen: st.ctab === 'paris' && r >= 3,
+      unlockParis: () => this.unlock('paris'),
+      betChips, betHint: b[1], comboRows,
+      hierRows,
+
+      offresTitle: ci ? ci[0] : 'Nos offres',
+      offresSub: ci ? 'Les offres qui ouvrent cet écran sont encadrées. Vous revenez ensuite exactement où vous étiez.' : 'Paiement par Mobile Money. Sans engagement.',
+      offerRows,
+      backOffres: () => this.setState({ screen: st.offresFrom || 'tabs' }),
+      offre, operateurs, operateurLabel: st.op === 'mtn' ? 'MTN MoMo' : 'Orange Money',
+      payChoix: st.payStep === 'choix', payAttente: st.payStep === 'attente', payOk: st.payStep === 'ok',
+      backPaiement: () => this.setState({ screen: 'offres' }),
+      payer: () => this.setState({ payStep: 'attente' }),
+      confirmer: () => this.setState({ payStep: 'ok', tier: offre.palier }),
+      finLabel: st.offresFrom === 'course' ? 'Revenir à la course' : 'Continuer',
+      finPaiement: () => {
+        const back = st.offresFrom || 'tabs';
+        const s = { screen: back, payStep: 'choix' };
+        if (back === 'course' && st.unlock === 'valeur') s.vue = 'valeur';
+        if (back === 'course' && st.unlock === 'paris') s.ctab = 'paris';
+        if (st.unlock === 'ajuster') s.sheet = 'ajuster';
+        if (st.unlock === 'import') s.sheet = 'import';
+        this.setState(s);
+        this.say('Débloqué.');
+      },
+
+      sheetOpen: !!st.sheet,
+      closeSheet: () => this.setState({ sheet: null, pending: null }),
+      authTel: st.sheet === 'auth' && st.authStep === 'tel',
+      authCode: st.sheet === 'auth' && st.authStep === 'code',
+      authPin: st.sheet === 'auth' && st.authStep === 'pin',
+      authTitle: st.authMode === 'login' ? 'Se connecter' : 'Créer votre compte gratuit',
+      authReason: st.authReason, authSignup: st.authMode === 'signup',
+      cgu: st.cgu, toggleCgu: () => this.setState({ cgu: !st.cgu }),
+      telDisabled,
+      telBtnStyle: 'height:50px;border-radius:10px;font-weight:700;text-align:center;' + (telDisabled ? 'background:rgba(255,255,255,.08);color:#8B93A7' : 'background:#E8B33C;color:#14100A'),
+      sendCode: () => this.setState({ authStep: 'code' }),
+      codeDigits: ['4', '8', '2', '1', '9', '3'].map((v) => ({ v })),
+      validCode: () => this.setState({ authStep: 'pin', pin: 0, pinConfirm: false }),
+      backTel: () => this.setState({ authStep: 'tel' }),
+      pinTitle: st.pinConfirm ? 'Confirmez votre code PIN' : 'Choisissez un code PIN',
+      pinAria: st.pin + ' chiffres saisis sur 4',
+      pinDots, pinKeys,
+      sheetImport: st.sheet === 'import', lockImport: r < 2,
+      importAction: () => r < 2 ? this.unlock('import') : (this.setState({ sheet: null }), hors()),
+      sheetAjuster: st.sheet === 'ajuster', terrainChips, npRows,
+      recalculer: () => { this.setState({ sheet: null, ajuste: true, expanded: null }); this.say('Recalculé sur votre téléphone.'); },
+
+      hasToast: !!st.toast, toast: st.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

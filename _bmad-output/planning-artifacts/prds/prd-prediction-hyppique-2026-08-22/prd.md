@@ -1,7 +1,7 @@
 ---
 title: prediction-hyppique
 created: 2026-08-22
-updated: 2026-11-16
+updated: 2026-11-26
 status: final
 ---
 
@@ -61,9 +61,9 @@ Le produit reste, explicitement et durablement, un outil d'**aide à la décisio
 - **UJ-1. Marc prépare sa réunion du dimanche depuis son salon.**
   - **Persona + contexte :** Marc, parieur individuel régulier, prépare le Quinté+ du dimanche la veille au soir, avec une bonne connexion.
   - **État d'entrée :** app ouverte, compte connecté et déverrouillé par son code PIN, palier Expert. Programme du jour pas encore chargé.
-  - **Parcours :** il rafraîchit le programme du jour (accueil) → sélectionne la réunion et la course cible → les partants et leur historique sont préremplis depuis le backend (données PMU déjà en base) → il ajuste manuellement le terrain qu'il a vu annoncé et corrige la cote d'un cheval → il lance le calcul.
+  - **Parcours :** il ouvre la course cible depuis les prochains départs de l'onglet Courses → le classement s'affiche aussitôt, calculé sur le pronostic publié le plus récent que son palier autorise → dans « Ajuster », il indique le terrain qu'il a vu annoncé ; dans l'onglet Partants, il corrige la cote d'un cheval → le classement se recalcule sur l'appareil, étiqueté « ajusté ».
   - **Climax :** l'écran de résultats affiche le classement, la jauge modèle vs marché, et un cheval marqué "value forte" que le marché sous-cote clairement selon le modèle.
-  - **Résolution :** il consulte la grille de combinaisons (quinté ordre/désordre) déjà classée par probabilité, note les dossards, ferme l'app. Les données de cette course restent en cache local pour consultation hors ligne le lendemain.
+  - **Résolution :** dans l'onglet Paris, il consulte les combinaisons du quinté (ordre et désordre) déjà classées par probabilité, note les dossards, ferme l'app. Les données de cette course restent en cache local pour consultation hors ligne le lendemain.
   - **Edge case :** si le backend n'a pas encore ingéré cette réunion, l'app déclenche l'import à la demande (`POST /courses/{id}/importer`) avant de préremplir.
 
 - **UJ-2. Marc recalcule sur l'hippodrome avec une connexion saturée.**
@@ -94,15 +94,15 @@ Le produit reste, explicitement et durablement, un outil d'**aide à la décisio
 - **UJ-5. Paul s'abonne par Mobile Money depuis son téléphone.**
   - **Persona + contexte :** Paul, Douala, turfiste du week-end, un seul appareil : un Android d'entrée de gamme. Pas d'ordinateur, pas de carte bancaire, un compte MTN MoMo.
   - **État d'entrée :** app installée depuis le Play Store, aucun compte.
-  - **Parcours :** il saisit son numéro → reçoit un code par SMS → choisit un code PIN → voit le pronostic du matin (palier Gratuit) → sur la course de 15 h, un aperçu indique « Le classement a changé à H-30 pour 3 chevaux — palier Turfiste » → il ouvre les offres → choisit le pass semaine Turfiste → paie par MTN MoMo et valide sur son téléphone → l'app affiche « Paiement en attente de confirmation » puis « Pass semaine actif jusqu'au … ».
-  - **Climax :** les instantanés H-60, H-30 et H-15 se débloquent sur la course en cours, sans redémarrer l'app.
+  - **Parcours :** il ouvre l'app et voit les prochains départs, sans rien saisir → ouvre la course de 15 h et lit les partants → touche « Voir le pronostic du matin » → saisit son numéro, accepte les conditions, reçoit un code par SMS, choisit son code PIN → revient sur la même course, où s'affiche le classement du matin (palier Gratuit) → un aperçu indique « Le classement a changé à H-15 pour 2 chevaux — palier Turfiste » → il ouvre les offres, où celles qui débloquent cet écran sont signalées → choisit le pass semaine Turfiste → paie par MTN MoMo et valide sur son téléphone → l'app affiche « Paiement en attente de confirmation » puis « Pass semaine actif jusqu'au … » → elle lui propose d'ajouter un email de secours.
+  - **Climax :** l'app le ramène sur la course de 15 h, où les instantanés H-60, H-30 et H-15 sont débloqués, sans redémarrer l'app.
   - **Résolution :** il prépare ses courses du dimanche sur son téléphone, hors ligne compris une fois les courses chargées.
   - **Edge case :** le paiement échoue ou n'est pas confirmé par l'agrégateur → aucun droit n'est activé, l'écran le dit et propose de réessayer ; un paiement confirmé plus tard active le droit sans action de Paul.
 
 - **UJ-6. Marc prépare sur son ordinateur et décide sur son téléphone.**
   - **Persona + contexte :** Marc, palier Expert, prépare le Quinté+ sur son PC le samedi soir.
   - **État d'entrée :** compte Expert actif sur le téléphone ; aucune session sur le PC.
-  - **Parcours :** il ouvre la web app → elle affiche un QR code → il le scanne avec l'app de son téléphone, déjà connectée, et approuve → le PC rejoint son compte et apparaît dans « Mes appareils » → il prépare ses courses suivies et retient un pronostic Multi.
+  - **Parcours :** il ouvre la web app → elle affiche un QR code → il le scanne avec l'app de son téléphone, déjà connectée (Compte › Appareils › Connecter un ordinateur), et approuve → le PC rejoint son compte et apparaît dans « Mes appareils » → il prépare ses courses suivies et retient un pronostic Multi.
   - **Climax :** le dimanche, au guichet, il ouvre l'app de son téléphone : ses courses suivies et son pronostic retenu y sont, et l'instantané H-10 recalcule le classement.
   - **Edge case :** un appareil de plus que la limite de son palier tente de se connecter → il est bloqué, l'écran propose l'offre Duo ou de retirer un appareil depuis « Mes appareils ».
 
@@ -162,7 +162,7 @@ Le produit reste, explicitement et durablement, un outil d'**aide à la décisio
 
 ## 4. Features
 
-*Index : FR-1 à FR-3 (§4.1 Programme et configuration), FR-4 à FR-6 (§4.2 Partants et historique), FR-7 à FR-8 (§4.3 Moteur de scoring), FR-9 à FR-10 (§4.4 Value et mise), FR-11 à FR-12 (§4.5 Combinaisons), FR-13 à FR-15 (§4.6 Hors ligne), FR-16 à FR-17 (§4.7 Ingestion PMU), FR-18 à FR-19 (§4.8 Extraction vision), FR-20 (§4.9 Réglages), FR-21 (§4.10 Export), FR-22 à FR-30 (§4.11 Multi), FR-31 à FR-38 (§4.12 Comptes et appareils), FR-39 à FR-46 (§4.13 Licences et paiement), FR-47 à FR-50 (§4.14 Back-office), FR-51 à FR-53 (§4.15 Pronostics publiés).*
+*Index : FR-1 à FR-3 (§4.1 Programme et configuration), FR-4 à FR-6 (§4.2 Partants et historique), FR-7 à FR-8 (§4.3 Moteur de scoring), FR-9 à FR-10 (§4.4 Value et mise), FR-11 à FR-12 (§4.5 Combinaisons), FR-13 à FR-15 (§4.6 Hors ligne), FR-16 à FR-17 (§4.7 Ingestion PMU), FR-18 à FR-19 (§4.8 Extraction vision), FR-20 (§4.9 Réglages), FR-21 (§4.10 Export), FR-22 à FR-30 (§4.11 Multi), FR-31 à FR-38 et FR-54 (§4.12 Comptes, appareils et découverte sans compte), FR-39 à FR-46 (§4.13 Licences et paiement), FR-47 à FR-50 (§4.14 Back-office), FR-51 à FR-53 (§4.15 Pronostics publiés).*
 
 ### 4.1 Programme et configuration de la course cible
 
@@ -174,6 +174,9 @@ L'utilisateur peut consulter la liste des réunions et courses du jour, préremp
 **Consequences (testable):**
 - La liste est servie depuis le cache local si déjà chargée, sans appel réseau bloquant.
 - Une action explicite "rafraîchir" déclenche un nouvel appel backend (`GET /courses`).
+- Le programme est consultable sans compte (FR-54).
+- Les courses sont triées par heure de départ, les prochaines en tête, avec le temps restant ; un filtre par hippodrome est disponible.
+- Une course terminée montre son arrivée officielle.
 
 #### FR-2: Configuration manuelle ou préremplie de la course cible
 L'utilisateur peut définir hippodrome, distance, terrain, niveau et nombre de partants — préremplis si la course vient du backend, éditables dans tous les cas.
@@ -181,6 +184,7 @@ L'utilisateur peut définir hippodrome, distance, terrain, niveau et nombre de p
 **Consequences (testable):**
 - Les échelles terrain (gazon / PSF) sont visuellement distinguées, jamais mélangées dans un même sélecteur.
 - Le niveau de course cible est effectivement utilisé dans le calcul du coefficient de niveau relatif (`c_niv`) de chaque performance passée — pas seulement stocké sans effet (erreur documentée à ne pas reproduire, cahier mobile §8).
+- La configuration n'est pas une étape du parcours : une course du programme s'ouvre directement sur son classement. Hippodrome, distance, terrain, niveau et non-partants se modifient depuis « Ajuster », qui relance le calcul sur l'appareil.
 
 #### FR-3: Import à la demande d'une course non encore en base
 Si une course sélectionnée n'a pas encore été ingérée par le backend, l'utilisateur peut déclencher son import.
@@ -470,9 +474,10 @@ L'utilisateur crée son compte ou se connecte avec son numéro de téléphone et
 **Consequences (testable):**
 - Le code expire après 5 minutes et accepte au plus 5 essais ; les demandes de code sont limitées par numéro et par adresse IP.
 - Aucune information ne permet de savoir si un numéro a déjà un compte (même message dans les deux cas).
+- Aucune porte de connexion ne précède le programme : l'inscription et la connexion se font dans une feuille ouverte à la demande (FR-54).
 
 #### FR-32: Code PIN et verrouillage
-Après la première connexion, l'utilisateur choisit un code PIN de 4 à 6 chiffres qui déverrouille l'app sur cet appareil.
+À la première connexion, dans le même parcours, l'utilisateur choisit un code PIN de 4 à 6 chiffres qui déverrouille l'app sur cet appareil. Le verrouillage ne s'applique qu'à un appareil qui a une session.
 
 **Consequences (testable):**
 - L'app se verrouille quand elle passe en arrière-plan et après une durée d'inactivité réglable (valeur par défaut : Open Question 14).
@@ -490,7 +495,8 @@ Une session reste ouverte sur un appareil sans reconnexion, tant qu'elle n'est p
 L'utilisateur renseigne une adresse email, vérifiée par un lien, qui sert à récupérer son compte.
 
 **Consequences (testable):**
-- Un compte payant sans email vérifié voit un rappel non bloquant à chaque ouverture de « Profil ».
+- Un compte payant sans email vérifié voit un rappel non bloquant à chaque ouverture de l'onglet « Compte ».
+- L'ajout d'un email de secours est proposé juste après le premier paiement confirmé, sans bloquer le retour à l'écran d'origine.
 
 #### FR-35: Récupération du compte et changement de numéro
 L'utilisateur qui a perdu son numéro récupère son compte par son email vérifié et le rattache à un nouveau numéro.
@@ -524,6 +530,15 @@ Les courses suivies, les réglages du moteur et les pronostics retenus d'un util
 - Un pronostic retenu figé au départ (FR-28) n'est plus modifiable sur aucun appareil. La version qui l'emporte est la dernière reçue par le serveur avant l'heure de départ ; une version reçue après le départ est refusée et l'appareil affiche la version figée.
 - Aucune fonctionnalité n'existe seulement dans la web app.
 
+#### FR-54: Découverte sans compte
+Sans compte, l'utilisateur consulte le programme du jour, les partants de chaque course (dossard, nom, âge, poids, cote, 5 dernières performances) et, pour les courses terminées du jour et de la veille, le pronostic du matin face à l'arrivée officielle.
+
+**Consequences (testable):**
+- Aucun pronostic d'une course non encore courue n'est servi sans compte ; aucun instantané, aucune value, aucun historique au-delà des 5 dernières performances.
+- Le compte n'est demandé qu'au moment où l'utilisateur veut voir un pronostic du jour, suivre une course, ajouter une course ou payer ; la demande dit pourquoi.
+- Après l'inscription, l'app revient à l'écran d'origine et affiche le contenu demandé.
+- Côté serveur : débit limité par adresse IP, une course par requête, aucune route de masse ; aucune donnée personnelle n'est conservée pour un visiteur.
+
 ### 4.13 Licences, paliers et paiement
 
 **Description :** Le palier de l'utilisateur détermine ce qu'il voit ; il l'achète par Mobile Money, en pass ou en abonnement. Réalise UJ-5.
@@ -534,22 +549,23 @@ Le contenu accessible dépend du palier actif (§10) : Gratuit, Turfiste, Expert
 **Consequences (testable):**
 - Le serveur ne renvoie jamais une donnée que le palier n'autorise pas (ex. instantané H-10 pour un compte Turfiste) : un champ interdit est absent de la réponse, pas masqué par l'app.
 - Un droit expiré ramène le compte au palier Gratuit sans perte de ses données synchronisées.
+- Le palier `visiteur` est celui d'un appelant sans compte ; il est résolu par le même mécanisme que les autres paliers (architecture AD-15).
 - L'accès aux exigences suit cette matrice `[ASSUMPTION: arbitrage du PM à la mise à jour du 2026-11-15, à confirmer par le porteur de projet]` :
 
-| Exigences | Gratuit | Turfiste | Expert |
-|---|---|---|---|
-| FR-1, FR-4 (programme, partants) ; FR-51 (pronostic du matin, consultation) | oui | oui | oui |
-| FR-2, FR-3, FR-5, FR-6 (configurer, importer, éditer) ; FR-7, FR-8 (calcul local) ; FR-13 à FR-15 (hors ligne) | non | oui | oui |
-| FR-9, FR-10 (value, mise Kelly) ; historique complet des chevaux | non | oui | oui |
-| FR-52 : instantanés H-60, H-30, H-15 | aperçu (FR-40) | oui | oui |
-| FR-52 : instantané H-10 | aperçu (FR-40) | aperçu (FR-40) | oui |
-| FR-11, FR-12 (les 10 types de combinaisons) | non | non | oui |
-| FR-20 : bankroll et fraction de Kelly | non | oui | oui |
-| FR-20 : autres coefficients du moteur (moteur expert) ; FR-53 mode expert | non | non | oui |
-| FR-18, FR-19 (import photo) | non (quota 0) | quota | quota plus élevé |
-| FR-21 (export) | non | oui | oui |
-| FR-22 à FR-30 (Multi) | non | non | oui |
-| §4.12 (compte, appareils), FR-41 à FR-43 (offres) | oui | oui | oui |
+| Exigences | Visiteur (sans compte) | Gratuit | Turfiste | Expert |
+|---|---|---|---|---|
+| FR-1, FR-4 (programme, partants) ; FR-51 (pronostic du matin, consultation) | programme et partants ; pronostic du matin des seules courses terminées, avec l'arrivée (FR-54) | oui | oui | oui |
+| FR-2, FR-3, FR-5, FR-6 (configurer, importer, éditer) ; FR-7, FR-8 (calcul local) ; FR-13 à FR-15 (hors ligne) | non | non | oui | oui |
+| FR-9, FR-10 (value, mise Kelly) ; historique complet des chevaux | non | non | oui | oui |
+| FR-52 : instantanés H-60, H-30, H-15 | non | aperçu (FR-40) | oui | oui |
+| FR-52 : instantané H-10 | non | aperçu (FR-40) | aperçu (FR-40) | oui |
+| FR-11, FR-12 (les 10 types de combinaisons) | non | non | non | oui |
+| FR-20 : bankroll et fraction de Kelly | non | non | oui | oui |
+| FR-20 : autres coefficients du moteur (moteur expert) ; FR-53 mode expert | non | non | non | oui |
+| FR-18, FR-19 (import photo) | non | non (quota 0) | quota | quota plus élevé |
+| FR-21 (export) | non | non | oui | oui |
+| FR-22 à FR-30 (Multi) | non | non | non | oui |
+| §4.12 (compte, appareils), FR-41 à FR-43 (offres) | création du compte ; offres après création du compte | oui | oui | oui |
 
 #### FR-40: Aperçu pour le palier Gratuit
 Un compte Gratuit voit, sur une course, qu'un instantané plus récent a changé le classement, sans voir le classement lui-même.
@@ -565,6 +581,8 @@ L'utilisateur choisit une offre : pass journée (Expert pendant 24 h), pass sema
 - Les prix et durées sont des données de configuration, modifiables sans nouvelle version de l'app.
 - L'écran des offres porte le rappel de jeu responsable et ne promet aucun gain.
 - Chaque offre dit ce qu'elle débloque, en termes de l'écran où l'utilisateur l'a découverte (ex. « débloque l'instantané H-10 »).
+- Ouvert depuis un verrou, l'écran des offres signale celles qui ouvrent cet écran et dit des autres qu'elles ne l'ouvrent pas ; une offre déjà incluse dans le palier actif est indiquée comme telle.
+- Après la confirmation du paiement, l'app ramène l'utilisateur à l'écran d'où il venait, débloqué.
 
 #### FR-42: Paiement par Mobile Money
 L'utilisateur paie par MTN MoMo ou Orange Money depuis l'app, via un agrégateur.
@@ -600,7 +618,7 @@ Chaque palier dispose d'un quota d'imports photo par période (valeurs : Open Qu
 Les captures et enregistrements d'écran sont bloqués sur les écrans qui affichent un contenu payant (Android).
 
 **Consequences (testable):**
-- Écrans protégés : Résultats (instantanés, value, mise Kelly), combinaisons, Multi et ses grilles.
+- Écrans protégés : écran Course, onglets Classement (instantanés, value, mise Kelly) et Paris (combinaisons), Multi et ses grilles.
 - Sur un écran protégé, une capture ou un enregistrement produit une image noire.
 - La web app ne peut pas bénéficier de cette protection ; c'est assumé (défense par le temps et la personnalisation, §10). Sur iOS, la détection de capture vient en V1.1.
 - L'export texte (FR-21) et la copie des grilles (FR-25) restent possibles : ils portent l'identifiant court du compte. `[ASSUMPTION: arbitrage du PM à la mise à jour du 2026-11-15, à confirmer par le porteur de projet]`
@@ -679,7 +697,7 @@ Le pronostic publié est ce que l'utilisateur voit par défaut ; le moteur de sc
 ### 6.1 In Scope
 
 - Backend FastAPI : ingestion quotidienne PMU (plat, trot, obstacle, France), moteur de calcul complet (§4.3-4.5), endpoints `/courses`, `/courses/{id}/partants`, `/courses/{id}/importer`, `/analyse`, `/extraction/fiche`, `/extraction/programme`.
-- App mobile Flutter, Android : tous les écrans du cahier mobile §7 (accueil, configuration course, liste partants, fiche cheval, import photo, résultats, réglages) et ceux de §4.12-§4.13 (connexion, code PIN, profil, Mes appareils, offres, paiement), moteur dupliqué en Dart, cache SQLite, fonctionnement hors ligne pour le calcul (§4.6).
+- App mobile Flutter, Android : navigation à trois onglets (Courses, Suivies, Compte) ; écran Course (Classement, Partants, Paris) ; feuilles Ajuster, Ajouter une course et Compte ; fiche cheval, import photo, réglages ; et ceux de §4.12-§4.13 (connexion, code PIN, Mes appareils, offres, paiement) ; moteur dupliqué en Dart, cache SQLite, fonctionnement hors ligne pour le calcul (§4.6).
 - Web app Flutter compagnon, sans cache hors ligne, sans fonctionnalité propre (§4.12, FR-38).
 - Export/partage du classement calculé (texte ou JSON au minimum ; export PDF en bonus, pas requis).
 - Module Multi (§4.11), livré **après le cœur du MVP déjà construit** (§4.1 à §4.10), en deux incréments. Arbitrage assumé : le module Multi pèse à lui seul autant que le reste du MVP ; il ne retarde pas ce qui est livré, et le premier incrément rend le module utile avant que l'évaluation existe.
@@ -744,6 +762,8 @@ Le pronostic publié est ce que l'utilisateur voit par défaut ; le moteur de sc
 
 **V1 est un service payant, avec comptes, authentification et paiement.** Décision du porteur de projet du 2026-11-15 (`brainstorm-intent.md`) : le service n'est pas gratuit, il faut une licence d'utilisation, donc des comptes. Elle remplace la décision précédente (« mono-utilisateur, sans compte, sans authentification et sans paiement »), qui avait tranché en faveur des cahiers techniques contre le modèle freemium du brief ; le brief l'emporte désormais sur ce point. Les cahiers techniques restent la référence pour le moteur, l'ingestion et l'application, hors comptes et facturation. `[ASSUMPTION: confirmé explicitement par le porteur de projet le 2026-11-15.]`
 
+**Compte obligatoire pour tout contenu du jour, pas pour découvrir** (décision du porteur de projet du 2026-11-26) : le programme, les partants et le pronostic des courses terminées sont consultables sans compte (FR-54).
+
 ### 9.2 Réglementaire — jeux d'argent (Cameroun)
 
 Le porteur de projet est basé au Cameroun, régi par la loi n°2015/012 du 16 juillet 2015 et son décret d'application n°2019/2300/PM du 18 juillet 2019 (licences délivrées par le MINAT). Cette lecture cible structurellement les *opérateurs* qui collectent des mises ou détiennent une concession — mais **aucune source primaire ou juridique trouvée, ni par le porteur de projet ni par la recherche de marché menée pour ce PRD, ne confirme explicitement si un outil d'analyse qui ne collecte jamais de mise entre dans le champ d'application.** Le produit pointe en outre vers des courses françaises (PMU) plutôt que camerounaises (PMUC), une situation inédite dont aucun précédent directement transposable n'a été trouvé.
@@ -761,6 +781,8 @@ La recherche de marché confirme un durcissement des mécanismes anti-bot du PMU
 **Conséquence produit directe** : le pattern adaptateur isolant l'accès PMU (FR-16) n'est pas une préférence d'architecture, c'est une exigence de résilience produit — en cas de coupure, seul ce module doit changer, et le repli par extraction d'image (§4.8) doit rester pleinement fonctionnel en continuité de service, même s'il est nettement plus lent (saisie manuelle par course plutôt que préremplissage automatique).
 
 **Effet de la monétisation (2026-11-15)** : vendre un service construit sur une source non autorisée aggrave le risque décrit ici — un usage commercial est plus visible et plus difficile à défendre qu'un usage personnel. Le volet (2) du jalon de bascule (§10), une source de données légitime, n'est pas atteint. Le porteur de projet décide de lancer quand même, sous réserve d'un avis juridique favorable (§9.2) — décision D-1 du 2026-11-15.
+
+**Effet de la découverte sans compte (2026-11-26)** : servir le programme et les partants sans compte expose l'API comme relais gratuit des données PMU. Parade : débit limité par adresse IP, une course par requête, aucune route de masse, rien de servi au-delà de FR-54. Risque assumé par le porteur de projet.
 
 ### 9.4 Coût du repli vision
 
@@ -838,3 +860,4 @@ Les règles du pari Multi (formules, tickets, tickets physiques, courses sur les
 - FR-39, FR-43, FR-46 — Matrice d'accès par palier, Duo pour chaque palier payant avec les dates du titulaire, export texte conservé avec l'identifiant du compte : arbitrages du PM à la mise à jour du 2026-11-15, à confirmer par le porteur de projet (OQ 13).
 - FR-36, FR-47, OQ 19, OQ 20 — Appareil bloqué autorisé à ouvrir « Mes appareils » en mode restreint pour retirer un seul appareil ; back-office = application Flutter Web distincte ; fournisseur d'email laissé ouvert ; domaine acheté plus tard, topologie d'hôtes fixée dès maintenant : décisions du porteur de projet le 2026-11-16 (correctifs du contrôle de préparation du 2026-11-15).
 - §4.15 — Pronostic publié par le modèle de référence (modèle combiné tant qu'il bat le marché, sinon moteur §4.3), affiché par défaut, moteur réglable en mode expert : reprend l'architecture AD-14 (2026-10-22) et le service de pronostics publiés déjà en place (commit `9c4bc6b`).
+- UJ-1, UJ-5, UJ-6, FR-1, FR-2, FR-31, FR-32, FR-34, FR-39, FR-41, FR-54, §6.1, §9.1, §9.3 — Découverte sans compte (programme, partants, pronostic des courses terminées) ; compte demandé à l'usage avec retour à l'écran d'origine ; navigation à trois onglets (Courses, Suivies, Compte) ; course ouverte sur son classement, configuration déplacée dans « Ajuster » : décisions U-1 à U-6 du porteur de projet le 2026-11-26 (`sprint-change-proposal-2026-11-26.md`).

@@ -90,6 +90,7 @@ FR-50: Licence manuelle par un administrateur avec motif et validation d'un seco
 FR-51: Pronostic du matin publié chaque jour pour chaque course française (probabilité et rang) — version du modèle, heure des données, « modèle en cours d'évaluation » ; publié avant la première course, journalisé, jamais réécrit ; « pronostic indisponible » sinon.
 FR-52: Instantanés de cotes à H-60, H-30, H-15 et H-10 avec pronostic recalculé — l'app reçoit le plus récent autorisé par le palier à l'ouverture et au rafraîchissement explicite ; heure affichée ; instantané manquant jamais inventé ; jamais réécrit.
 FR-53: Le pronostic publié est le jeu affiché par défaut ; le moteur de scoring réglable est le mode expert (Expert seulement), toujours étiqueté ; value, mise, combinaisons et Multi calculés sur l'appareil depuis le jeu actif ; course sans pronostic publié calculée par le moteur de scoring, et l'écran le dit.
+FR-54: Découverte sans compte — programme du jour, partants (5 dernières performances) et, pour les courses terminées du jour et de la veille, pronostic du matin face à l'arrivée ; aucun pronostic d'une course non courue ; compte demandé à l'usage, avec retour à l'écran d'origine ; débit limité par IP, une course par requête (ajoutée le 2026-11-26).
 
 ### NonFunctional Requirements
 
@@ -157,11 +158,11 @@ NFR-16 (lancement payant): Données personnelles conformes à la loi camerounais
 
 ### UX Design Requirements
 
-Epics 1 à 4 : référence `docs/cahier_des_charges_app_mobile.md` §7 et prototypes `analyse_hippique_v2.html` / `analyse_hippique_ia.jsx`. Depuis le 2026-10-18, le contrat UX `DESIGN.md` + `EXPERIENCE.md` (final) fait foi pour toute l'application.
+Epics 1 à 4 : référence `docs/cahier_des_charges_app_mobile.md` §7 et prototypes `analyse_hippique_v2.html` / `analyse_hippique_ia.jsx`. Depuis le 2026-10-18, le contrat UX `DESIGN.md` + `EXPERIENCE.md` (final) fait foi pour toute l'application, **sauf la navigation, l'entrée sans compte et l'écran Course**, régis depuis le 2026-11-26 par la spine courte `ux-designs/ux-parcours-2026-11-26/EXPERIENCE.md` et la [maquette du parcours](https://claude.ai/artifact/K2rXMwbP1Di9NxwPpmRFYo), qui l'emportent en cas d'écart.
 
 *Module Multi — contrat UX `DESIGN.md` + `EXPERIENCE.md` (final 2026-10-18), maquette `mockups/multi.html` :*
 
-UX-DR1: Accès au Multi — CTA « Multi » en tête de Résultats pour une course éligible ; `multi-badge` sur la carte de chaque course éligible à l'Accueil (ouverture directe si le classement est à jour, sinon Liste des partants) ; badge « Multi indisponible » expliqué au tap.
+UX-DR1: Accès au Multi — puce « Multi » de l'onglet Paris de l'écran Course ; `multi-badge` sur la ligne de chaque course éligible ; badge « Multi indisponible » expliqué au tap. *(réécrit le 2026-11-26)*
 UX-DR2: Écran Multi en un seul défilement, dans l'ordre : en-tête + « L'outil ne place aucun pari » → `size-stepper` → `confidence-card` → sélection (`multi-row` + 3 écartés) → chevaux les plus probables (`base-chip`) → systèmes (`formula-row`, Multi en 7 par défaut) → `evaluation-block` → `other-methods-section` (repliée) → rappel de jeu responsable ; `multi-action-bar` sous la zone défilante (jamais par-dessus), masquée clavier ouvert, CTA seul au-delà de 130 % de police.
 UX-DR3: `size-stepper` 4–20 (défaut dernière taille sinon 10), recalcul après ~800 ms de pause, une seule annonce TalkBack polie si le niveau de confiance change ; bornes désactivées et expliquées.
 UX-DR4: `confidence-card` élevée/moyenne/faible + raisons + étiquettes « modèle en cours d'évaluation » / « seuils provisoires » ; or seulement pour « confiance élevée », toujours doublé du texte ; emojis ignorés par TalkBack.
@@ -170,24 +171,34 @@ UX-DR6: `base-chip` « chevaux les plus probables » (3, aucune active au dépar
 UX-DR7: `formula-row` par formule (tickets, tickets physiques, garantie imposée, probabilité de couverture, aucun coût) + `tickets-sheet` (grilles par ticket physique, base mise en évidence par texte et pas seulement par l'or, lecture TalkBack ticket par ticket, « Copier les grilles » annoncé, invitation à retenir) + `system-entry-sheet` (vérifier un système trouvé ailleurs).
 UX-DR8: `evaluation-block` (probabilité de couverture, distribution des chevaux capturés) et `other-methods-section` (méthode 1, marché, « hypothèse non validée », effectif et intervalle).
 UX-DR9: « JE RETIENS CE PRONOSTIC » (`cta-primary`, seul CTA plein) → « Pronostic retenu à … » puis « 🔒 Pronostic figé au départ (15 h 05) », gel annoncé et focus géré.
-UX-DR10: Section « Mes pronostics Multi » de l'Accueil (`debrief-row`) : masquée si vide, 90 jours, « En attente du résultat » → « N chevaux capturés sur 4 · arrivée dans la sélection : oui / non » (retenu et modèle) → « Arrivée corrigée » ; ouverture du Multi en état débrief (lecture seule), sans couleur de réussite/échec.
+UX-DR10: Pronostics Multi retenus et débrief dans l'onglet Suivies, section « Terminées » (`debrief-row`, réécrit le 2026-11-26) : masquée si vide, 90 jours, « En attente du résultat » → « N chevaux capturés sur 4 · arrivée dans la sélection : oui / non » (retenu et modèle) → « Arrivée corrigée » ; ouverture du Multi en état débrief (lecture seule), sans couleur de réussite/échec.
 UX-DR11: États Multi couverts par `status-banner` et la carte confiance : premier affichage, calcul en cours/erreur, classement modifié, chevaux sans dossard, dossards en double, règles non vérifiées, confiance faible, données fragiles, modèle pas meilleur que le marché, cote manquante, partants non analysés, forme absente du catalogue, non-partant (avec requalification du pronostic retenu), hors ligne.
 UX-DR12: Accessibilité transverse (aussi hors Multi) : `line-card` relevée à `rgba(255,255,255,.36)` (≥ 3:1), token `on-gold`, aucune information portée par la couleur seule, cibles ≥ 48dp, chiffres jamais tronqués à 200 %.
 UX-DR13: Voix du Multi : tailles en chevaux, systèmes en tickets, aucun mot ni symbole d'argent ; garantie mot pour mot « … au moins un de vos tickets les contient tous » + « Couverture garantie — pas un gain garanti » ; probabilités dites « estimées ».
 
 *Lancement payant — contrat UX `EXPERIENCE.md` (mise à jour du 2026-11-15), maquettes `mockups/connexion.html`, `mockups/offres-paiement.html`, `mockups/mes-appareils.html`, `mockups/web-compagnon.html` (la spine l'emporte en cas d'écart) :*
 
-UX-DR14: Connexion, porte placée avant la pile de navigation — numéro → `otp-field` (6 cases, remplissage automatique du SMS, « Renvoyer le code » avec temps restant) → `pin-pad` ; acceptation des conditions et de la politique de confidentialité à l'inscription (case non cochée) ; même message que le numéro ait un compte ou non ; états code expiré, trop d'essais, trop de demandes ; web : `qr-pairing` ou code SMS (`mockups/connexion.html`).
+UX-DR14: Compte — feuille ouverte à la demande, jamais porte avant la pile, avec sa raison écrite (réécrit le 2026-11-26) : numéro + case des conditions et de la politique de confidentialité à l'inscription (non cochée, bloquante) → `otp-field` (6 cases, remplissage automatique du SMS, « Renvoyer le code » avec temps restant) → `pin-pad` (choix puis confirmation) ; « Plus tard » referme sans rien perdre ; même message que le numéro ait un compte ou non ; états code expiré, trop d'essais, trop de demandes ; web : `qr-pairing` ou code SMS (`mockups/connexion.html`).
 UX-DR15: Déverrouillage, porte avant la pile — `pin-pad` (touches ≥ 48dp, jamais le clavier système, « 3 chiffres sur 4 saisis »), 5 essais, « Code oublié ? » ; « Session effacée — reconnectez-vous par code SMS » au 5e ; pas de Déverrouillage sur le web.
-UX-DR16: Profil, par l'icône compte de l'Accueil — numéro, email de secours (vérifié ou non, rappel non bloquant pour un compte payant), palier et date de fin du droit, section Duo, « Mes appareils », « Scanner un QR code », offres, conditions acceptées.
+UX-DR16: Onglet Compte (réécrit le 2026-11-26) — sans compte : « Créer mon compte gratuit » et « J'ai déjà un compte » ; avec compte : mon offre (palier, date de fin, « Voir les offres »), Sécurité (code PIN, Mes appareils, Connecter un ordinateur, email de secours vérifié ou non avec rappel non bloquant pour un compte payant), Calcul (réglages du moteur, bankroll et mise), Aide (lire un pronostic, jeu responsable), section Duo, conditions acceptées, Se déconnecter.
 UX-DR17: Mes appareils (`device-row` : type, nom, dernière activité, « Cet appareil », « Nouveau », « Retirer » avec confirmation légère) et Appareil bloqué (« Votre palier permet N appareils, déjà utilisés », « Retirer un appareil », « Découvrir l'offre Duo », aucun appareil déconnecté) (`mockups/mes-appareils.html`).
 UX-DR18: Offres (`offer-card` : nom, palier, durée, prix, ce qu'elle débloque dans les termes de l'écran d'origine, offres du verrou touché en tête) et Paiement (MTN MoMo / Orange Money, `payment-status` en trois états textuels, région live polie) ; rappel de jeu responsable sur les deux ; prix seulement sur ces deux surfaces ; aucune promesse de gain, urgence ni compte à rebours (`mockups/offres-paiement.html`).
-UX-DR19: Appairage — `qr-pairing` côté web (QR à usage unique de 2 minutes, temps restant écrit, renouvelé à l'expiration, « Se connecter par code SMS ») et, côté téléphone, scan puis feuille d'approbation nommant le navigateur ; QR expiré expliqué des deux côtés.
+UX-DR19: Appairage — `qr-pairing` côté web (QR à usage unique de 2 minutes, temps restant écrit, renouvelé à l'expiration, « Se connecter par code SMS ») et, côté téléphone, Compte › Appareils › « Connecter un ordinateur », scan puis feuille d'approbation nommant le navigateur ; QR expiré expliqué des deux côtés.
 UX-DR20: Paywall — `locked-feature` remplace en place le contenu non autorisé (libellé de ce qu'il débloque et du palier, « Voir les offres »), jamais flouté ni grisé, regroupé par section, remplacé par le contenu sans redémarrage ; `teaser-banner` (« Le classement a changé à H-10 pour 3 chevaux — palier Expert », un seul par course, tap → Offres, sans compte à rebours).
 UX-DR21: Source du jeu de probabilités toujours dite — « Pronostic de 14 h 35 · H-30 », « Pronostic du matin (8 h 00) », « Mode expert — vos réglages », « · ajusté », « Moteur de scoring — pas de pronostic publié pour cette course » ; « modèle en cours d'évaluation » ; instantané manquant et pronostic indisponible dits, jamais inventés.
-UX-DR22: Web compagnon — mise en page à deux colonnes (liste des courses, détail), mêmes composants, pas de mode hors ligne et la page le dit, aucune fonctionnalité propre au web (`mockups/web-compagnon.html`).
+UX-DR22: Web compagnon — les trois sections (Courses, Suivies, Compte) en colonne de gauche, la course ouverte à droite (réécrit le 2026-11-26), mêmes composants, pas de mode hors ligne et la page le dit, aucune fonctionnalité propre au web (`mockups/web-compagnon.html`).
 UX-DR23: Écran protégé — wrapper unique sans token visuel sur Résultats, combinaisons, Multi et `tickets-sheet` (capture noire sur Android), sans message tant que l'utilisateur ne tente rien ; export et copie des grilles portent l'identifiant court du compte.
 UX-DR24: États du compte — droit expiré (retour au Gratuit, contenu payant en `locked-feature`, Profil « Droit Turfiste terminé le 22/11 »), hors ligne avec droit valide (« Droit Expert jusqu'au 22/11 (vérifié le 15/11) »), quota photo épuisé, membre retiré d'un Duo, compte payant sans email vérifié, pronostic retenu « non synchronisé ».
+
+*Refonte des parcours — spine `ux-designs/ux-parcours-2026-11-26/EXPERIENCE.md` et maquette du parcours (2026-11-26, l'emportent pour la navigation, l'entrée sans compte et l'écran Course) :*
+
+UX-DR25: Navigation — trois onglets en bas (Courses, Suivies, Compte), onglet actif dit par le libellé et un trait, jamais l'or, cibles ≥ 48dp ; aucune porte avant la pile sans session ; retour système : écran empilé → précédent, onglet → Courses, Courses → quitter.
+UX-DR26: Onglet Courses — prochains départs triés avec temps restant (« dans 9 min » ; départ à moins de 15 min en blanc gras, jamais or), filtre par hippodrome, date, « Terminées » avec l'arrivée, « + » Ajouter une course (photo/PDF, saisie).
+UX-DR27: Écran Course — en-tête (code, hippodrome, étoile), nom, départ et temps restant ; onglets Classement / Partants / Paris ; Classement : source toujours dite (UX-DR21), « Pronostic » ou « Valeur », détail au toucher en accordéon, un seul `teaser-banner`, rappel de jeu responsable ; le cheval classé n°1 en or (usage déjà permis) ; aucun « Calculer » sur le parcours principal.
+UX-DR28: Feuille Ajuster — terrain (gazon et PSF distincts), niveau, distance, non-partants, « Recalculer » ; source « Ajusté sur votre téléphone · … ».
+UX-DR29: Visiteur — partants lisibles ; à la place du classement, « Le pronostic du matin est gratuit » + « Créer mon compte gratuit » + « Voir d'abord la course d'hier » ; « pronostic face à l'arrivée » en tableau, sans couleur de réussite ; l'étoile et les verrous ouvrent la feuille Compte, puis l'action demandée est rejouée.
+UX-DR30: Offres et retour — depuis un verrou, offres qui ouvrent l'écran encadrées, « N'ouvre pas cet écran » pour les autres, offre déjà incluse indiquée et non sélectionnable ; après paiement, « Revenir à la course » sur ce qui vient d'être débloqué ; email de secours proposé.
+UX-DR31: Thème — un `ThemeData` unique, police système, 5 tailles de texte (24, 18, 15, 13, 12, à confirmer à la story 13.1), chiffres tabulaires, aucune couleur ni taille en dur dans les écrans.
 
 ### FR Coverage Map
 
@@ -244,6 +255,7 @@ FR-50: Epic 10 (licence manuelle, journal d'audit) + Epic 9 (rapprochement quoti
 FR-51: Epic 11 — pronostic du matin publié.
 FR-52: Epic 11 — instantanés de cotes.
 FR-53: Epic 11 — pronostic publié par défaut, mode expert, « ajusté », Multi sur le jeu actif.
+FR-54: Epic 13 — découverte sans compte (serveur 13.6, app 13.7).
 
 ## Epic List
 
@@ -301,6 +313,11 @@ Le personnel travaille dans un back-office séparé, avec double authentificatio
 Chaque matin puis à H-60, H-30, H-15 et H-10, le serveur publie pour chaque course un pronostic jamais réécrit ; l'app le montre par défaut avec son heure, à l'horizon le plus récent que le palier autorise, avec l'aperçu de ce qui a changé au-delà ; value, mise, combinaisons et Multi se calculent sur ce jeu ; l'Expert garde un mode expert étiqueté ; un non-partant marqué à la main donne un jeu « ajusté ».
 **FRs couvertes:** FR-51, FR-52, FR-53, FR-40, FR-39 (filtre des instantanés) ; UX-DR20 (`teaser-banner`), UX-DR21.
 **Notes d'implémentation:** AD-14 (gates A et B, charge utile, stockage), AD-12 (`source_probabilites`), AD-15, AD-10 (journal Multi sur le jeu publié). Epic de lancement. **Ordre :** 11.1 après la story 7.2 ; 11.2 après les sessions de l'Epic 8 (8.1, 8.2) et les stories 9.1 à 9.3 ; 11.3 après 11.2 et la story 9.4 (le `teaser-banner` ouvre Offres) ; 11.4 (partie moteur démarrable tout de suite, partie écran après 11.3) ; 11.5 après les stories 5.14, 5.15, 5.20 et 6.7.
+
+### Epic 13: Parcours — découvrir, ouvrir une course, décider
+Sans compte, l'utilisateur découvre le programme, les partants et nos pronostics passés face à l'arrivée ; il crée son compte au moment où il veut un pronostic du jour, et revient là où il était. Trois onglets (Courses, Suivies, Compte) ; une course s'ouvre sur son classement, déjà calculé, avec ses partants et ses paris à un geste ; « Ajuster » remplace l'étape de configuration.
+**FRs couvertes:** FR-54 ; FR-1, FR-2 (révisées) ; FR-31, FR-32 (feuille de compte) ; FR-34 (email après paiement) ; FR-41 (retour à l'origine) ; UX-DR25 à UX-DR31.
+**Notes d'implémentation:** AD-15 (classe *publique en lecture*, palier `visiteur`), AD-16 (mode visiteur, intention en attente), AD-9 (`palier_recu = visiteur`), AD-21 (limites des anonymes). **Ordre :** 13.1 → 13.2 → 13.3 → 13.4 → 13.5 ; 13.7 dès la 13.2 (derrière les faux serveurs existants) ; 13.6 avec la story 9.2 ; 13.8 après 13.7 et le côté app des stories 9.4 et 9.5. Le classement à l'ouverture pour le palier Gratuit attend les stories 11.2 et 11.3 ; d'ici là, l'écran indique l'heure de publication du pronostic du matin (FR-53). *(ajouté le 2026-11-26, `sprint-change-proposal-2026-11-26.md`)*
 
 ### Epic 12: Renforcement (V1.1)
 iOS, contrôle d'intégrité de l'app (attestation Play Integrity, parade du risque accepté en D-5), déverrouillage biométrique, filigrane visible, détection d'usages anormaux, preuves de récupération complémentaires, épinglage du certificat, contrôle des saisies contre la source PMU.
@@ -1059,12 +1076,12 @@ afin de juger honnêtement mes choix et ceux du modèle, sans embellissement.
 
 **Acceptance Criteria:**
 
-**Given** l'Accueil et les courses éligibles du programme (plusieurs par jour)
-**When** leurs cartes sont affichées
+**Given** l'onglet Courses et les courses éligibles du programme (plusieurs par jour)
+**When** leurs lignes sont affichées
 **Then** chacune porte un `multi-badge` « Multi » (cible ≥ 48dp) (UX-DR1)
 **And** un tap ouvre le Multi directement si un classement à jour de cette course est en mémoire (retour → Accueil), sinon la Liste des partants avec « Calculez le classement pour ouvrir le Multi ».
 
-**Given** la section « Mes pronostics Multi » sous le programme
+**Given** l'onglet Suivies, section « Terminées » (UX-DR10, placement revu le 2026-11-26)
 **When** `recommandation_consultee` contient au moins une course des 90 derniers jours
 **Then** une `debrief-row` par course, de la plus récente à la plus ancienne, montre la course (`libelle_course`), la date, la taille, puis deux lignes qui commencent par leur sujet : « Votre pronostic : … » (depuis `pronostic_retenu`) et « Pronostic du modèle : … » (depuis `recommandation_consultee`) (UX-DR10)
 **And** sans pronostic retenu, « Votre pronostic : aucun pronostic retenu » ; la section est masquée si elle est vide ; son pied dit « Conservés 90 jours, sur ce téléphone et dans votre compte » (EXPERIENCE.md, AD-9).
@@ -1736,7 +1753,7 @@ afin d'accéder au service sans retenir de mot de passe.
 **Then** le code est consommé ; un numéro sans compte crée le compte seulement si la requête porte l'acceptation des conditions dans leur version en vigueur (`CGU_VERSION`, story 7.9), enregistrée dans `cgu_version_acceptee` et `cgu_acceptee_le` ; sans elle, aucun compte n'est créé (PRD §6.1)
 **And** un code faux décompte un essai ; au 5e, le code est invalidé ; un code expiré ou épuisé renvoie `code_expire` ou `trop_d_essais` ; l'ouverture de la session est ajoutée par la story 8.2.
 
-**Given** l'écran Connexion, porte placée avant la pile de navigation (UX-DR14, `mockups/connexion.html` étapes 1 et 2)
+**Given** la feuille de compte, ouverte à la demande (UX-DR14, story 13.7 ; placement revu le 2026-11-26)
 **When** l'utilisateur saisit son numéro, touche « Recevoir le code », puis saisit le code
 **Then** l'`otp-field` est un seul champ de 6 cases, rempli automatiquement par le SMS quand Android le permet (SMS Retriever ou User Consent), collage accepté, avec « Renvoyer le code » désactivé et son temps restant écrit ; à l'inscription, la case d'acceptation des conditions générales et de la politique de confidentialité (liens vers leur version en vigueur) n'est pas cochée par défaut et bloque la suite tant qu'elle ne l'est pas
 **And** « Code expiré — demandez un nouveau code », « Trop d'essais — demandez un nouveau code » et « Trop de demandes — réessayez dans quelques minutes » s'affichent tels quels ; TalkBack lit le numéro chiffre par chiffre et annonce le remplissage automatique du code.
@@ -1799,13 +1816,13 @@ afin que quelqu'un qui prend mon téléphone n'ouvre pas mon compte.
 **Acceptance Criteria:**
 
 **Given** une première connexion réussie sur le téléphone (story 8.2)
-**When** Connexion passe à l'étape du code PIN (`mockups/connexion.html` étape 3)
+**When** la feuille de compte passe à l'étape du code PIN, dans le même parcours que l'inscription (UX-DR14, placement revu le 2026-11-26)
 **Then** l'utilisateur choisit un code de 4 à 6 chiffres au `pin-pad` et le confirme ; le code n'est jamais transmis au serveur (test qui enregistre tout le trafic réseau pendant le choix et le déverrouillage) (FR-32)
 **And** le code PIN est une barrière locale seulement (AD-16) : son empreinte Argon2id (sel aléatoire, paramètres consignés) est rangée par `flutter_secure_storage` ; les jetons restent dans le stockage sécurisé, non chiffrés par le PIN ; la saisie est comparée à l'empreinte, jamais stockée en clair (test).
 
 **Given** l'app qui passe en arrière-plan, ou reste inactive au-delà du délai réglé (`DELAI_VERROUILLAGE`, valeur : PRD OQ 14)
 **When** l'utilisateur revient
-**Then** la porte Déverrouillage s'affiche avant la pile de navigation (UX-DR15), avec le `pin-pad` : dix chiffres et « Effacer », touches ≥ 48dp, points de saisie sans les chiffres, validation automatique à la longueur choisie, jamais le clavier système
+**Then** sur un appareil qui a une session (seulement), la porte Déverrouillage s'affiche avant la pile de navigation (UX-DR15), avec le `pin-pad` : dix chiffres et « Effacer », touches ≥ 48dp, points de saisie sans les chiffres, validation automatique à la longueur choisie, jamais le clavier système
 **And** le déverrouillage fonctionne hors ligne.
 
 **Given** un code PIN faux
@@ -1840,7 +1857,7 @@ afin de pouvoir récupérer mon compte si je perds mon numéro.
 **When** elle est appliquée
 **Then** `compte` gagne `email` et `email_verifie_le`, facultatifs, et la table `lien_verification_email` (compte, empreinte du jeton, `expire_le`, `consomme_le`) est créée.
 
-**Given** l'écran Profil, ouvert par l'icône compte de l'Accueil (UX-DR16)
+**Given** l'onglet Compte, qui porte le contenu de Profil (UX-DR16 ; placement revu le 2026-11-26)
 **When** il est rendu
 **Then** il montre le numéro, l'email de secours « vérifié » ou « non vérifié », le palier et la date de fin du droit, la version et la date des conditions acceptées, et les entrées « Mes appareils », « Scanner un QR code » et offres dès que leurs stories sont livrées (absentes avant, jamais désactivées).
 
@@ -1942,7 +1959,7 @@ afin de préparer sur grand écran sans ressaisir de code.
 **Then** un `qr-pairing` montre un QR code portant un jeton d'appairage à usage unique valable 2 minutes, son temps restant écrit, un nouveau code à l'expiration, et « Se connecter par code SMS » (story 8.1) pour qui n'a pas son téléphone (FR-37)
 **And** le jeton est stocké côté serveur par son empreinte, avec le navigateur demandeur (type, nom lisible), et ne sert qu'une fois.
 
-**Given** le téléphone connecté, Profil → « Scanner un QR code » (paquet de scan vérifié et épinglé à cette story, ex. `mobile_scanner`)
+**Given** le téléphone connecté, Compte › Appareils › « Connecter un ordinateur » (placement revu le 2026-11-26) (paquet de scan vérifié et épinglé à cette story, ex. `mobile_scanner`)
 **When** il scanne un QR valide
 **Then** une feuille d'approbation dit « Connecter Chrome sur Windows à votre compte ? » (« Approuver » / « Refuser ») ; « Approuver » marque l'appairage approuvé côté serveur ; « Refuser » ou l'expiration n'ouvre rien
 **And** seul un appareil de type téléphone avec une session ouverte peut approuver ; un QR expiré ou déjà utilisé affiche « QR code expiré — affichez-en un nouveau sur l'ordinateur ».
@@ -2015,7 +2032,7 @@ afin de revenir en un geste aux courses que je prépare, au guichet comme sur l'
 
 **Acceptance Criteria:**
 
-**Given** l'écran d'une course (en-tête de la Liste des partants et de Résultats)
+**Given** l'en-tête de l'écran Course (story 13.4 ; placement revu le 2026-11-26)
 **When** il est rendu
 **Then** un `followed-race` en bascule (étoile + libellé « Suivre » / « Suivie ») suit ou arrête de suivre la course ; la cible fait au moins 48dp, l'état est dit par le texte et pas seulement par l'étoile, et TalkBack annonce « Suivre la course, bouton bascule, non activé » puis le changement d'état (FR-38, UX-DR12).
 
@@ -2024,9 +2041,13 @@ afin de revenir en un geste aux courses que je prépare, au guichet comme sur l'
 **Then** elle est enregistrée sur l'appareil dans le cache local (`hippique_cache.db`, table `course_suivie` : `cle_course`, `suivie`, `modifiee_le`, `synchronise`), ajoutée par la version suivante du cache, numérotée à la livraison, `onCreate` direct et chaque `onUpgrade` testés (AD-9) ; la course est nommée par `cle_course` (AD-12)
 **And** suivre et arrêter de suivre fonctionnent hors ligne ; la ligne garde `synchronise = false` jusqu'à la story 8.8.
 
-**Given** l'Accueil
+**Given** un visiteur (sans compte)
+**When** il touche l'étoile
+**Then** la feuille de compte s'ouvre, puis la course est suivie une fois le compte créé (story 13.7).
+
+**Given** l'onglet Suivies
 **When** au moins une course du jour ou à venir est suivie
-**Then** une section « Courses suivies » en tête liste une ligne `followed-race` par course (heure locale de l'appareil, hippodrome, numéro de course, étoile active) qui ouvre la course ; la section est masquée si elle est vide ; une course passée depuis plus de 90 jours sort de la liste avec la purge de la story 5.20.
+**Then** la section « À venir » liste une ligne `followed-race` par course (heure locale de l'appareil, hippodrome, numéro de course, étoile active) qui ouvre la course ; la section est masquée si elle est vide ; une course passée depuis plus de 90 jours sort de la liste avec la purge de la story 5.20.
 
 **Given** la web app compagnon
 **When** une session est ouverte
@@ -2108,7 +2129,7 @@ afin qu'une app modifiée ou une requête fabriquée ne lise aucune donnée rés
 
 **Given** toutes les routes des deux applications FastAPI (`backend/app/main.py`, service `api` ; `backend/app/backoffice/main.py`, service `backoffice`, Epic 10)
 **When** un test les énumère
-**Then** chacune appartient à exactement une classe : dans `api`, *publique* (demande et vérification de code, conditions en vigueur, jeton et statut d'appairage, webhook de paiement à signature vérifiée, santé), *compte + palier* (toute route de course, de pronostic, de Multi, d'extraction, d'import et de backfill, filtrée par la matrice) ou *interne, jamais servie* ; dans `backoffice`, *personnel seulement* (tableau de bord `/dashboard*`, évaluation, saisie, licences manuelles, offres, personnel, journal d'audit), servie seulement sur `admin.<domaine>` ; une route sans classe fait échouer la suite (AD-15)
+**Then** chacune appartient à exactement une classe : dans `api`, *publique* (demande et vérification de code, conditions en vigueur, jeton et statut d'appairage, webhook de paiement à signature vérifiée, santé), *publique en lecture* (programme, partants, courses terminées servis sans jeton au palier `visiteur`, détaillée par la story 13.6, ajoutée le 2026-11-26), *compte + palier* (toute autre route de course, de pronostic, de Multi, d'extraction, d'import et de backfill, filtrée par la matrice) ou *interne, jamais servie* ; dans `backoffice`, *personnel seulement* (tableau de bord `/dashboard*`, évaluation, saisie, licences manuelles, offres, personnel, journal d'audit), servie seulement sur `admin.<domaine>` ; une route sans classe fait échouer la suite (AD-15)
 **And** tant que la story 10.7 n'est pas livrée, `/dashboard*` et l'évaluation vivent encore dans `api` sous une classe transitoire *personnel seulement — à déplacer*, que le test n'accepte que pour cette liste fermée ; elles restent fermées par la restriction de la story 7.8 et répondent 404 sur `api.<domaine>` et `app.<domaine>` dès que le proxy de la story 7.3 route par hôte ; la story 10.7 les retire de `api` et la classe transitoire disparaît.
 
 **Given** une route *compte + palier*
@@ -2278,11 +2299,11 @@ afin de comprendre ce qui me manque, sans contenu flouté ni piège.
 
 **Given** le miroir Dart de `acces_paliers.json` (story 9.2) et la preuve de droit (story 9.3)
 **When** un écran contient un contenu que le palier n'autorise pas — Résultats (value, mise, combinaisons, historique, export), Réglages (bankroll et fraction de Kelly, coefficients du moteur), Liste des partants et Fiche cheval (édition, import), Multi
-**Then** un `locked-feature` le remplace en place, à sa taille réservée, avec ce qu'il débloque et le palier (« Combinaisons — palier Expert ») et le `cta-ghost` « Voir les offres » → Offres, ouvertes sur les offres qui le débloquent (story 9.4) ; plusieurs verrous voisins d'une même section forment un seul `locked-feature` (FR-39, UX-DR20)
+**Then** un `locked-feature` le remplace en place, à sa taille réservée, avec ce qu'il débloque et le palier (« Combinaisons — palier Expert ») et le `cta-ghost` « Voir les offres » → Offres, ouvertes sur les offres qui le débloquent (story 9.4), les autres disant qu'elles n'ouvrent pas cet écran et une offre déjà incluse étant indiquée (story 13.8) ; pour un visiteur, le verrou ouvre d'abord la feuille de compte, puis Offres (story 13.7) ; plusieurs verrous voisins d'une même section forment un seul `locked-feature` (FR-39, UX-DR20)
 **And** aucun contenu n'est flouté, grisé ni masqué par-dessus : le serveur ne l'envoie pas, et ce qui se calcule sur l'appareil n'est pas calculé.
 
 **Given** une course éligible au Multi et un palier inférieur à Expert
-**When** l'utilisateur touche le `multi-badge` ou le CTA « Multi »
+**When** l'utilisateur touche le `multi-badge` ou la puce « Multi » de l'onglet Paris
 **Then** le badge reste visible et le tap ouvre le `locked-feature` « Multi — palier Expert » (EXPERIENCE.md).
 
 **Given** un droit qui devient actif ou qui expire
@@ -2625,7 +2646,7 @@ afin de toujours savoir d'où viennent les probabilités que je lis.
 **Acceptance Criteria:**
 
 **Given** une course dont le `pronostic_publie` est reçu et mis en cache avec `palier_recu` (story 9.3)
-**When** Résultats est calculé
+**When** l'onglet Classement de l'écran Course est calculé
 **Then** le jeu de probabilités actif est le pronostic publié ; value, mise Kelly et combinaisons se calculent sur l'appareil à partir de ce jeu, sans le recalculer (FR-53, AD-14 gate A)
 **And** l'en-tête dit la source : « Pronostic de 14 h 35 · H-30 » ou « Pronostic du matin (8 h 00) », avec « modèle en cours d'évaluation » tant que `en_evaluation` est vrai (FR-51, UX-DR21).
 
@@ -2635,7 +2656,7 @@ afin de toujours savoir d'où viennent les probabilités que je lis.
 **And** toutes les heures affichées (publication du matin, `PRONOSTICS_HEURE` fixée à Paris, heure d'un instantané, départ) sont converties depuis l'UTC dans le fuseau de l'appareil (Africa/Douala au lancement) (test avec un fuseau injecté).
 
 **Given** un compte Expert
-**When** il active le mode expert dans Résultats
+**When** il active le mode expert depuis le menu ⋮ de l'écran Course
 **Then** les probabilités du moteur de scoring à ses réglages deviennent le jeu actif, étiquetées « Mode expert — vos réglages », sans aucune probabilité publiée à côté ; les deux jeux ne sont jamais mélangés sans le dire ; la bascule n'existe pas sous le palier Expert (FR-53, FR-39).
 
 **Given** un instantané manquant
@@ -2664,7 +2685,7 @@ afin de garder un classement juste entre deux instantanés, même hors ligne.
 **And** ses cas sont écrits dans `fixtures/engine_cases.json` et rejoués par les deux suites (AD-2).
 
 **Given** une course à pronostic publié actif
-**When** l'utilisateur marque un cheval non-partant (action « Marquer non-partant » de la Liste des partants, ajoutée par cette story si elle n'existe pas, la même que celle du Multi, story 5.19), hors ligne compris
+**When** l'utilisateur marque un cheval non-partant (depuis la feuille Ajuster, story 13.5 — placement revu le 2026-11-26 —, la même action que celle du Multi, story 5.19), hors ligne compris
 **Then** les probabilités publiées sont renormalisées sur les chevaux restants, puis value, mise et combinaisons sont recalculées sur l'appareil ; la source porte « · ajusté » (« Pronostic de 14 h 35 · H-30 · ajusté ») (FR-23, UX-DR21)
 **And** « Annuler non-partant » rend le jeu publié tel que reçu.
 
@@ -2725,6 +2746,8 @@ Après le lancement : version iOS ; contrôle d'intégrité de l'app (attestatio
 | FR-51 | 11.1, 11.3 |
 | FR-52 | 11.1, 11.2, 11.3 |
 | FR-53 | 11.3, 11.4, 11.5 |
+| FR-54 | 13.6, 13.7 |
+| FR-1, FR-2 (révisées le 2026-11-26) | 13.3, 13.4, 13.5 |
 | NFR-12 | 7.8, 9.2, 9.3, 10.7 |
 | NFR-13 | 7.3, 7.4, 7.6, 7.8 |
 | NFR-14 | 7.2, 7.10, 8.1, 8.3, 10.1 |
@@ -2745,3 +2768,172 @@ Après le lancement : version iOS ; contrôle d'intégrité de l'app (attestatio
 | Barrière OQ 18 (règles de Google Play) | 9.0 → 9.5, 7.7 |
 
 *Décompte au 2026-11-16 : 71 stories détaillées dans ce document (Epic 5 : 20 ; Epic 6 : 8 ; Epic 7 : 10 ; Epic 8 : 9 ; Epic 9 : 12 ; Epic 10 : 7 ; Epic 11 : 5) ; les Epics 1 à 4 sont livrés et l'Epic 12 sera découpé après le lancement. Ajoutées par les correctifs du contrôle de préparation du 2026-11-15 : 7.9, 7.10, 8.9, 9.0, 10.7.*
+
+*Ajout du 2026-11-26 (`sprint-change-proposal-2026-11-26.md`) : Epic 13, 8 stories ci-dessous ; total 79.*
+
+## Epic 13: Parcours — découvrir, ouvrir une course, décider
+
+Sans compte, l'utilisateur découvre le programme, les partants et nos pronostics passés face à l'arrivée ; il crée son compte au moment où il veut un pronostic du jour, et revient là où il était. Trois onglets ; une course s'ouvre sur son classement ; « Ajuster » remplace l'étape de configuration. Spine : `ux-designs/ux-parcours-2026-11-26/EXPERIENCE.md`. **Ordre :** 13.1 → 13.2 → 13.3 → 13.4 → 13.5 ; 13.7 dès la 13.2 ; 13.6 avec la story 9.2 ; 13.8 après 13.7 et le côté app des stories 9.4 et 9.5.
+
+### Story 13.1: Thème et design system
+
+En tant que turfiste,
+je veux une app lisible et cohérente d'un écran à l'autre,
+afin de lire les chiffres d'un coup d'œil.
+
+**Acceptance Criteria:**
+
+**Given** les tokens de `DESIGN.md`
+**When** l'app démarre
+**Then** un `ThemeData` unique les porte (couleurs, rayons, espacements), avec la police système et une échelle de 5 tailles de texte (24, 18, 15, 13, 12, confirmées ou ajustées par cette story), et toute valeur numérique utilise les chiffres tabulaires (UX-DR31)
+**And** les contrastes de UX-DR12 restent respectés (texte ≥ 4.5:1).
+
+**Given** `mobile/lib/screens/` et `mobile/lib/widgets/`
+**When** les tests tournent
+**Then** un test échoue si un fichier y construit une couleur (`Color(0x…)`, `Colors.…`) ou une taille de texte hors du thème ; les écrans existants sont migrés.
+
+### Story 13.2: Navigation à trois onglets
+
+En tant que turfiste,
+je veux trois onglets toujours à portée de pouce,
+afin d'aller à l'essentiel sans chercher.
+
+**Acceptance Criteria:**
+
+**Given** l'app ouverte, avec ou sans compte
+**When** elle s'affiche
+**Then** une barre en bas propose Courses, Suivies et Compte ; l'onglet actif est dit par son libellé et un trait, pas par la couleur seule, cibles ≥ 48dp ; TalkBack annonce « Courses, onglet, 1 sur 3, sélectionné » (UX-DR25)
+**And** le retour système revient à l'onglet Courses avant de quitter l'app ; un écran empilé revient à l'écran précédent ; une feuille se ferme en premier.
+
+**Given** `PorteScreen`
+**When** aucune session n'existe
+**Then** la pile s'affiche sans porte (PRD FR-54, AD-16 mode visiteur) ; une session verrouillée garde le Déverrouillage par code PIN (story 8.3).
+
+**Given** la web app compagnon
+**When** elle est large
+**Then** les trois sections forment la colonne de gauche et la course ouverte la droite (UX-DR22), sans fonctionnalité propre au web.
+
+### Story 13.3: Onglet Courses — prochains départs
+
+En tant que turfiste,
+je veux voir d'abord les courses qui partent bientôt,
+afin de choisir vite.
+
+**Acceptance Criteria:**
+
+**Given** le programme du jour (cache d'abord, FR-1)
+**When** l'onglet s'affiche
+**Then** les courses à venir sont triées par heure de départ, avec le temps restant (« dans 9 min » sous 60 minutes, sinon « à HH:MM » ; à moins de 15 minutes, en blanc gras, jamais or), le nom du prix, le code, l'hippodrome, la discipline, la distance et le nombre de partants ; un filtre par hippodrome ; un sélecteur de date (UX-DR26)
+**And** une section « Terminées » montre l'arrivée officielle et ouvre « pronostic face à l'arrivée » (story 13.7).
+
+**Given** le bouton « + »
+**When** il est touché
+**Then** une feuille propose « Photo ou PDF d'un programme » (Epic 4) et « Saisir une course à la main » ; sous Turfiste, un toucher ouvre le verrou (story 9.8).
+
+**Given** un programme vide ou une erreur réseau sans cache
+**When** l'onglet s'affiche
+**Then** « Aucune course pour ce jour. » ou « Programme indisponible hors connexion. » avec l'action qui convient ; jamais une erreur technique brute.
+
+### Story 13.4: Écran Course — Classement, Partants, Paris
+
+En tant que turfiste,
+je veux qu'une course s'ouvre sur sa réponse,
+afin de décider sans étapes.
+
+**Acceptance Criteria:**
+
+**Given** une course ouverte
+**When** l'écran s'affiche
+**Then** l'en-tête dit code, hippodrome, nom, heure de départ et temps restant, avec l'étoile « Suivre » (story 8.9), et trois onglets Classement / Partants / Paris (UX-DR27)
+**And** aucune étape « Configuration » ni bouton « Calculer » ne précède le classement : le jeu actif est le pronostic publié s'il existe (story 11.3), sinon, pour un palier payant, le moteur local aux réglages par défaut ; la source est toujours dite (UX-DR21).
+
+**Given** l'onglet Classement
+**When** il est rendu
+**Then** « Pronostic » liste les chevaux par probabilité (rang, dossard, nom, barre, probabilité, cote) ; un toucher ouvre le détail en accordéon (dans les 3, cote du marché, 5 dernières), un seul à la fois ; « Valeur » liste les chevaux à value positive avec la mise suggérée (Turfiste) ; un seul `teaser-banner` ; le rappel de jeu responsable.
+
+**Given** l'onglet Paris
+**When** le palier est Expert
+**Then** une puce par famille de paris couvre les 10 types (FR-11, FR-12), puis « Multi » (story 5.16) ; sous Expert, un `locked-feature`.
+
+**Given** les écrans actuels Résultats, Liste des partants et Configuration course
+**When** la story est livrée
+**Then** ils ne sont plus atteints que par l'écran Course (onglets et feuille Ajuster) ; leurs tests sont repris.
+
+### Story 13.5: Feuille Ajuster
+
+En tant que turfiste,
+je veux corriger le terrain ou marquer un non-partant en un geste,
+afin que le classement suive la réalité.
+
+**Acceptance Criteria:**
+
+**Given** l'écran Course, palier Turfiste ou plus
+**When** « Ajuster » est touché
+**Then** une feuille propose terrain (échelles gazon et PSF distinctes, FR-2), niveau, distance et non-partants ; « Recalculer » recalcule sur l'appareil, hors ligne compris (FR-13) (UX-DR28)
+**And** la source devient « Ajusté sur votre téléphone » avec ce qui a changé ; sur un pronostic publié, les non-partants passent par la renormalisation de la story 11.4 ; les non-partants sont grisés dans Partants avec « · non-partant ».
+
+**Given** un palier inférieur
+**When** « Ajuster » est touché
+**Then** le verrou de la story 9.8 s'ouvre.
+
+### Story 13.6: Découverte sans compte — serveur
+
+En tant que porteur de projet,
+je veux qu'un visiteur lise le programme, les partants et nos pronostics passés, et rien d'autre,
+afin de montrer le produit sans le donner.
+
+**Acceptance Criteria:**
+
+**Given** `fixtures/acces_paliers.json` (story 9.2)
+**When** il est mis à jour
+**Then** il porte une colonne `visiteur` (PRD FR-39), validée par les miroirs Python et Dart.
+
+**Given** un appel sans jeton à `GET /courses`, `GET /courses/{id}/partants` ou à la lecture des courses terminées (nom de route fixé par cette story)
+**When** il répond
+**Then** la dépendance de la story 9.2 résout le palier `visiteur` ; la réponse porte programme, partants (5 dernières performances au plus) et, pour une course terminée du jour ou de la veille seulement, le pronostic du matin et l'arrivée officielle ; tout autre champ est **absent** (test sur la réponse brute) (FR-54, AD-15)
+**And** aucune route anonyme ne renvoie les partants de plus d'une course ; les limites par IP des anonymes sont plus strictes que celles des comptes (AD-21, test) ; aucune donnée personnelle d'un visiteur n'est conservée.
+
+**Given** la restriction de la story 7.8
+**When** cette story est livrée
+**Then** elle reste en place jusqu'à la décision de levée prévue par la story 7.8.
+
+### Story 13.7: Découverte sans compte — app
+
+En tant que visiteur,
+je veux découvrir l'app sans rien saisir et créer mon compte au moment utile,
+afin de juger avant de m'engager.
+
+**Acceptance Criteria:**
+
+**Given** l'app sans session
+**When** une course est ouverte
+**Then** l'onglet Partants est lisible, et l'onglet Classement montre « Le pronostic du matin est gratuit » avec « Créer mon compte gratuit » et « Voir d'abord la course d'hier » (UX-DR29).
+
+**Given** une action qui demande un compte (voir le pronostic, suivre, ajouter une course, un verrou)
+**When** elle est touchée
+**Then** la feuille de compte s'ouvre, focus sur son titre, avec sa raison écrite ; numéro et case des conditions → code (story 8.1) → code PIN choisi et confirmé (story 8.3) ; « Plus tard » referme sans rien créer (UX-DR14)
+**And** à la fin, l'intention en attente est rejouée : la course d'origine affiche son classement, la course est suivie, ou Offres s'ouvre sur ce qui débloque l'écran (AD-16) ; la course affichée est relue au nouveau palier (AD-9).
+
+**Given** une course terminée
+**When** « pronostic face à l'arrivée » est ouvert
+**Then** un tableau rang / pronostic du matin / arrivée, les chevaux du pronostic arrivés dans les 3 premiers dits par le texte, sans couleur de réussite ni d'échec.
+
+### Story 13.8: Retour à l'origine après paiement, email de secours
+
+En tant que turfiste,
+je veux revenir là où j'étais une fois le paiement confirmé,
+afin de profiter tout de suite de ce que j'ai acheté.
+
+**Acceptance Criteria:**
+
+**Given** Offres ouvert depuis un verrou
+**When** il s'affiche
+**Then** le titre dit ce que l'écran débloque ; les offres qui ouvrent cet écran sont encadrées, les autres disent « N'ouvre pas cet écran », une offre déjà incluse est indiquée et non sélectionnable (FR-41, UX-DR30).
+
+**Given** un paiement confirmé (story 9.5)
+**When** l'utilisateur touche « Revenir à la course »
+**Then** l'écran d'origine s'affiche débloqué (onglet Valeur, onglet Paris ou feuille Ajuster selon le verrou d'origine), sans redémarrage.
+
+**Given** le premier paiement confirmé d'un compte sans email vérifié
+**When** l'état « actif » s'affiche
+**Then** « Ajouter un email de secours » est proposé, sans bloquer le retour (FR-34).

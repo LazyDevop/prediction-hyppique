@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 12:00
-last_updated: 11-17-2026 10:00
+last_updated: 11-26-2026 12:00
 project: prediction-hyppique
 project_key: NOKEY
 tracking_system: file-system
@@ -141,6 +141,18 @@ development_status:
 
   epic-12: backlog
   epic-12-retrospective: optional
+
+  # Epic 13 added by sprint-change-proposal-2026-11-26 (journeys redesign)
+  epic-13: backlog
+  13-1-thème-et-design-system: backlog
+  13-2-navigation-à-trois-onglets: backlog
+  13-3-onglet-courses-prochains-départs: backlog
+  13-4-écran-course-classement-partants-paris: backlog
+  13-5-feuille-ajuster: backlog
+  13-6-découverte-sans-compte-serveur: backlog
+  13-7-découverte-sans-compte-app: backlog
+  13-8-retour-à-l-origine-après-paiement-email-de-secours: backlog
+  epic-13-retrospective: optional
 action_items:
   - epic: 5
     action: "Story 5.1 est une tâche humaine : vérifier sur pmu.fr les règles actuelles

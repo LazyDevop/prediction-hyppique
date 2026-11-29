@@ -2,7 +2,7 @@
 name: Analyseur Hippique
 status: final
 created: 2026-08-22
-updated: 2026-11-16
+updated: 2026-11-26
 sources:
   - ../../../../docs/cahier_des_charges_module_multi.md
   - ../../sprint-change-proposal-2026-10-18.md
@@ -40,6 +40,8 @@ L'application est en français dans le MVP ; l'anglais viendra après (PRD §8).
 
 ## Information Architecture
 
+> **Remplacé le 2026-11-26** pour la navigation, l'entrée sans compte et l'écran Course : voir [`../ux-parcours-2026-11-26/EXPERIENCE.md`](../ux-parcours-2026-11-26/EXPERIENCE.md) et la [maquette du parcours](https://claude.ai/artifact/K2rXMwbP1Di9NxwPpmRFYo). Le reste de cette spine (Multi, paiement, appareils, accessibilité, états) reste en vigueur.
+
 | Surface | Atteinte depuis | Objectif |
 |---|---|---|
 | Connexion (porte, avant la pile) | Premier lancement, session expirée ou effacée (5 codes PIN faux) | Numéro de téléphone → code reçu par SMS (`otp-field`) → choix du code PIN (`pin-pad`). À l'inscription, acceptation des conditions générales d'utilisation et de vente et de la politique de confidentialité dans leur version en vigueur (PRD §6.1). Même message que le numéro ait un compte ou non (PRD FR-31). Web : QR code d'appairage, ou connexion par code (PRD FR-37) |
@@ -62,6 +64,8 @@ L'application est en français dans le MVP ; l'anglais viendra après (PRD §8).
 | Paiement | Offres | Choix MTN MoMo / Orange Money, numéro, puis états « Paiement en attente de confirmation », « Pass semaine actif jusqu'au … », « échec » (`payment-status`, PRD FR-42) ; rappel de jeu responsable |
 | Appairage | Web app (QR, `qr-pairing`) ; téléphone (Profil → « Scanner un QR code ») | Côté web : QR code à usage unique, valable 2 minutes. Côté téléphone : scan, puis approbation explicite nommant le navigateur (PRD FR-37, décision D-6) |
 | Appareil bloqué | Connexion au-delà de la limite d'appareils du palier (après le code SMS) | Explication, « Retirer un appareil » (→ Mes appareils en mode restreint), « Découvrir l'offre Duo » ; aucun appareil existant n'est déconnecté (PRD FR-36). L'appareil bloqué n'a pas de session : il n'ouvre que Mes appareils en mode restreint (un retrait, 10 minutes), puis doit se reconnecter (décision du porteur de projet du 2026-11-16, architecture AD-16) |
+
+> **Remplacé le 2026-11-26** (paragraphe ci-dessous) : voir [`../ux-parcours-2026-11-26/EXPERIENCE.md`](../ux-parcours-2026-11-26/EXPERIENCE.md) — trois onglets, aucune porte avant la pile sans session, Multi depuis l'onglet Paris.
 
 Navigation en pile simple (pas d'onglets — le parcours est linéaire : accueil → config → partants → résultats → Multi), avec un raccourci direct vers une course déjà en cache depuis l'accueil. **Connexion et Déverrouillage sont des portes placées avant la pile**, pas des écrans empilés : la pile ne s'affiche qu'une fois la session déverrouillée, et le retour système depuis une porte ferme l'app plutôt que de révéler l'écran du dessous. Après le déverrouillage, l'utilisateur retrouve l'écran où il était. Une icône compte sur l'Accueil ouvre Profil, d'où partent Mes appareils, Offres → Paiement et l'appairage ; un `locked-feature` ou un `teaser-banner` ouvre Offres directement, et le retour ramène à l'écran d'origine, qui se met à jour dès que le droit est actif. Le Multi s'ouvre depuis Résultats parce qu'il a besoin du classement calculé ; la carte de chaque course éligible porte un badge « Multi » à l'Accueil pour qu'on la repère (plusieurs par jour). Tap sur ce badge : si un classement calculé et à jour est en cache, le Multi s'ouvre directement (retour → Accueil) ; sinon, la course s'ouvre sur Liste des partants avec le message « Calculez le classement pour ouvrir le Multi », et le CTA « Multi » apparaît sur Résultats après « Calculer » `[ASSUMPTION]`. Import photo se présente en feuille modale (bottom sheet), jamais en écran plein empilé sur un autre écran plein — un seul niveau de modal à la fois.
 
