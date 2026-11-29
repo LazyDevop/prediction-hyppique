@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/remote/api_client.dart';
+import '../models/pronostic_publie.dart';
 import 'api_provider.dart';
 import 'params_provider.dart';
 
@@ -50,3 +51,19 @@ final installationIdProvider = Provider<String>((ref) {
 });
 
 final pronosticsApiProvider = Provider<PronosticsApi>((ref) => ref.watch(apiClientProvider));
+
+final pronosticPublieApiProvider = Provider<PronosticPublieApi>((ref) => ref.watch(apiClientProvider));
+
+/// Dernier pronostic publié d'une course du programme, relu à chaque
+/// ouverture (autoDispose) ou sur « Réessayer » (invalidate), jamais en
+/// arrière-plan. `null` : aucun pronostic publié.
+final pronosticPublieProvider = FutureProvider.autoDispose.family<PronosticPublie?, int>(
+  (ref, courseId) => ref.watch(pronosticPublieApiProvider).getPronosticPublie(courseId),
+  // Pas de nouvelle tentative automatique : l'erreur s'affiche avec
+  // « Réessayer », la relecture vient de l'utilisateur.
+  retry: (_, _) => null,
+);
+
+/// Conversion d'un instant vers l'heure affichée : le fuseau de l'appareil.
+/// Surchargé par les tests pour injecter un fuseau.
+final versHeureLocaleProvider = Provider<DateTime Function(DateTime)>((ref) => (d) => d.toLocal());

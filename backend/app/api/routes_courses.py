@@ -4,7 +4,9 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.schemas.course import CourseOut, ParticipationOut, PerformanceHistoriqueOut
+from app.schemas.course import (
+    ChevalPronosticOut, CourseOut, ParticipationOut, PerformanceHistoriqueOut, PronosticPublieOut,
+)
 from app.data import pmu_client
 from app.data.repository import Repository
 from app.data.models import Course
@@ -88,6 +90,29 @@ def get_partants(course_id: int):
         )
         for part in course.participations
     ]
+
+@router.get("/courses/{course_id}/pronostic-publie", response_model=PronosticPublieOut)
+def get_pronostic_publie(course_id: int):
+    """Dernier pronostic publié par le service `pronostics` (variante "ml"),
+    à l'horizon le plus récent. Lecture seule ; sans filtrage par palier
+    (tranche intermédiaire avant les stories 11.2/11.3)."""
+    course = repository.get_course_by_id(course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course introuvable")
+    pronostic = repository.dernier_pronostic_publie(course_id)
+    if pronostic is None:
+        raise HTTPException(status_code=404, detail="Aucun pronostic publié")
+    return PronosticPublieOut(
+        course_id=course_id,
+        horizon=pronostic["horizon"],
+        publie_le=pronostic["cree_le"],
+        degrade=pronostic["degradee"],
+        chevaux=[
+            ChevalPronosticOut(num_pmu=c["num_pmu"], nom=c["nom"], probabilite=c["probabilite"], rang=rang)
+            for rang, c in enumerate(pronostic["chevaux"], start=1)
+        ],
+    )
+
 
 @router.post("/courses/{course_id}/importer")
 def importer_course(course_id: int):

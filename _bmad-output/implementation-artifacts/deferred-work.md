@@ -290,3 +290,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-reglages-par-compte.md`
   summary: No retention rule for stored per-account settings on a device (account deletion, ids changing with the real server).
   evidence: Keys `engine_params.<compteId>` are never purged and demo ids will not match the real server's ids.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-pronostic-publie-visible.md`
+  summary: A horse withdrawn after the latest published horizon is still ranked by GET /courses/{id}/pronostic-publie and shown in the app.
+  evidence: the route returns every prediction_chevaux row of the run; non-runner removal and renormalisation belong to story 11.4 (« ajusté »).

@@ -21,6 +21,7 @@ import 'package:prediction_hippique/models/course_summary.dart';
 import 'package:prediction_hippique/models/engine_params.dart';
 import 'package:prediction_hippique/models/horse.dart';
 import 'package:prediction_hippique/models/programme_extrait.dart';
+import 'package:prediction_hippique/models/pronostic_publie.dart';
 import 'package:prediction_hippique/providers/api_provider.dart';
 import 'package:prediction_hippique/providers/auth_provider.dart';
 import 'package:prediction_hippique/providers/courses_suivies_provider.dart';
@@ -42,6 +43,7 @@ import 'package:prediction_hippique/screens/web_shell.dart';
 import 'package:prediction_hippique/widgets/auth_styles.dart';
 import 'package:prediction_hippique/widgets/combo_block.dart';
 import 'package:prediction_hippique/widgets/locked_feature.dart';
+import 'package:prediction_hippique/widgets/pronostic_publie_view.dart';
 
 import '../auth/auth_test_helpers.dart';
 import 'paliers_test_helpers.dart';
@@ -74,6 +76,12 @@ class _Pronostics implements PronosticsApi {
   final envoyes = <Map<String, Object?>>[];
   @override
   Future<void> envoyerPronostic(Map<String, Object?> pronostic) async => envoyes.add(pronostic);
+}
+
+/// Aucun pronostic publié pour la course du programme (404).
+class _PronosticPublie implements PronosticPublieApi {
+  @override
+  Future<PronosticPublie?> getPronosticPublie(int courseId) async => null;
 }
 
 class _Compte extends FauxCompteApi {
@@ -172,6 +180,7 @@ Future<_Env> _app(
         coursesSuiviesStoreProvider.overrideWithValue(suivies),
         if (!demo) demoAutoriseeProvider.overrideWithValue(false),
         pronosticsApiProvider.overrideWithValue(pronostics),
+        pronosticPublieApiProvider.overrideWithValue(_PronosticPublie()),
       ],
       child: const PredictionHippiqueApp(),
     ),
@@ -255,7 +264,7 @@ void main() {
         expect(_verrou(Fonction.modifierPartants), findsOneWidget);
 
         await _toucher(tester, _cta);
-        expect(find.text('Pronostic du matin indisponible'), findsOneWidget);
+        expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
         expect(_verrou(Fonction.valueEtMise), findsOneWidget);
         expect(_verrou(Fonction.combinaisons), findsOneWidget);
         expect(find.byType(ComboBlock), findsNothing);
@@ -285,7 +294,7 @@ void main() {
         await _acheter(tester, env, Fonction.valueEtMise, 'Pass semaine Turfiste');
 
         expect(find.byType(ResultsScreen), findsOneWidget);
-        expect(find.text('Pronostic du matin indisponible'), findsNothing);
+        expect(find.text(messagePronosticPublieIndisponible), findsNothing);
         expect(_verrou(Fonction.valueEtMise), findsNothing);
         expect(_verrou(Fonction.combinaisons), findsOneWidget);
         expect(find.byType(ComboBlock), findsNothing);
@@ -326,7 +335,7 @@ void main() {
         await tester.pump(const Duration(hours: 1));
         await _attendre(tester);
         expect(find.byType(ComboBlock), findsNothing);
-        expect(find.text('Pronostic du matin indisponible'), findsOneWidget);
+        expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
         expect(env.c.read(resultsProvider), isNull);
         await _retour(tester, ResultsScreen);
         expect(find.text('Calculer'), findsNothing);
@@ -406,7 +415,7 @@ void main() {
       await tester.pump();
     }
     await _attendre(tester);
-    expect(find.text('Pronostic du matin indisponible'), findsOneWidget);
+    expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
     expect(find.byType(ComboBlock), findsNothing);
   });
 
@@ -474,6 +483,7 @@ void main() {
         expect(find.byType(FloatingActionButton), findsNothing);
         expect(_cta, findsNothing);
         expect(find.text(messagePronosticIndisponible), findsNothing);
+        expect(find.text(messagePronosticPublieIndisponible), findsNothing);
       });
     }
 

@@ -5,6 +5,7 @@ import '../data/acces_paliers.dart';
 import '../models/horse.dart';
 import '../providers/horses_provider.dart';
 import '../providers/palier_provider.dart';
+import '../providers/pronostic_provider.dart';
 import '../providers/race_provider.dart';
 import '../providers/results_provider.dart';
 import '../widgets/auth_styles.dart';
@@ -13,6 +14,7 @@ import '../widgets/followed_race.dart';
 import '../widgets/locked_feature.dart';
 import '../widgets/option_lists.dart';
 import '../widgets/probability_gauge.dart';
+import '../widgets/pronostic_publie_view.dart';
 import '../widgets/transparency_label.dart';
 
 const messagePronosticIndisponible = 'Pronostic du matin indisponible';
@@ -41,24 +43,34 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     super.dispose();
   }
 
-  /// Consultation (palier Gratuit) : le pronostic publié n'existe pas encore
-  /// dans l'app (Epic 11) ; aucun chiffre inventé.
-  Widget _consultation() => Scaffold(
-    appBar: AppBar(title: const Text('Résultats'), actions: const [EtoileSuiviCourse()]),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: const [
-        AvisPalier(),
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Text(messagePronosticIndisponible, textAlign: TextAlign.center),
-        ),
-        LockedFeature(Fonction.valueEtMise),
-        SizedBox(height: 12),
-        LockedFeature(Fonction.combinaisons),
-      ],
-    ),
-  );
+  /// Consultation (palier Gratuit) : le pronostic publié par le serveur
+  /// pour une course du programme ; une course importée ou saisie n'en a
+  /// pas, aucun chiffre inventé. Les verrous restent.
+  Widget _consultation() {
+    final courseId = ref.watch(pronosticContextProvider.select((p) => p.courseId));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Résultats'), actions: const [EtoileSuiviCourse()]),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const AvisPalier(),
+          if (courseId != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: PronosticPublieView(courseId: courseId),
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text(messagePronosticIndisponible, textAlign: TextAlign.center),
+            ),
+          const LockedFeature(Fonction.valueEtMise),
+          const SizedBox(height: 12),
+          const LockedFeature(Fonction.combinaisons),
+        ],
+      ),
+    );
+  }
 
   String _reco(Horse h, int index) {
     if (h.nbPerfs == 0 && !h.inedit) return 'Données non saisies';

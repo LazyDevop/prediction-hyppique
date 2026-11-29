@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 from datetime import date, datetime
 from typing import Dict, List, Optional, Set, Tuple
@@ -20,6 +21,9 @@ from app.engine.evaluation import ChevalPredit, CoursePredite, evaluer_paris
 from app.engine.scoring import HorseAnalysis, Performance
 
 logger = logging.getLogger(__name__)
+
+# Horizons de publication ML, du plus ancien au plus récent.
+ORDRE_HORIZONS = ("matin", "h60", "h30", "h15", "h10")
 
 DEFAULT_DATABASE_URL = "sqlite:///./hippique.db"
 
@@ -245,6 +249,53 @@ class Repository:
                 PredictionRun.variante == "ml",
                 PredictionRun.horizon.isnot(None),
             )}
+
+    def dernier_pronostic_publie(self, course_id: int) -> Optional[dict]:
+        """Pronostic ML publié à l'horizon le plus récent (matin < h60 < h30 <
+        h15 < h10) pour cette course, ou None. Lecture seule. Un run sans
+        cheval exploitable (aucune ligne, ou probabilités non finies) est
+        ignoré ; un horizon inconnu est journalisé et ignoré. Retourne
+        {horizon, cree_le, degradee, chevaux: [{num_pmu, nom, probabilite}]},
+        chevaux triés par probabilité décroissante."""
+        with Session(self.engine) as session:
+            runs = session.query(PredictionRun).options(selectinload(PredictionRun.chevaux)).filter(
+                PredictionRun.course_id == course_id,
+                PredictionRun.variante == "ml",
+            ).all()
+            candidats = []
+            for run in runs:
+                if run.horizon not in ORDRE_HORIZONS:
+                    logger.warning(
+                        "Pronostic ML %s (course %s) : horizon inconnu %r, ignoré", run.id, course_id, run.horizon,
+                    )
+                    continue
+                chevaux = [
+                    c for c in run.chevaux
+                    if c.probabilite is not None and math.isfinite(c.probabilite)
+                ]
+                if chevaux:
+                    candidats.append((run, chevaux))
+            if not candidats:
+                return None
+            run, chevaux_run = max(
+                candidats, key=lambda rc: (ORDRE_HORIZONS.index(rc[0].horizon), rc[0].cree_le, rc[0].id),
+            )
+            noms = dict(session.query(Participation.num_pmu, Cheval.nom_normalise).join(
+                Cheval, Participation.cheval_id == Cheval.id,
+            ).filter(Participation.course_id == course_id, Participation.num_pmu.isnot(None)).all())
+            chevaux = sorted(
+                (
+                    {"num_pmu": c.num_pmu, "nom": noms.get(c.num_pmu), "probabilite": c.probabilite}
+                    for c in chevaux_run
+                ),
+                key=lambda c: (-c["probabilite"], c["num_pmu"]),
+            )
+            return {
+                "horizon": run.horizon,
+                "cree_le": run.cree_le,
+                "degradee": bool(run.degradee),
+                "chevaux": chevaux,
+            }
 
     def enregistrer_pronostic_ml(
         self,

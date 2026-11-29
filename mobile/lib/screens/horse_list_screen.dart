@@ -12,6 +12,7 @@ import '../widgets/followed_race.dart';
 import '../widgets/horse_card.dart';
 import '../widgets/locked_feature.dart';
 import 'horse_edit_screen.dart';
+import 'pronostic_publie_screen.dart';
 import 'race_config_screen.dart';
 import 'results_screen.dart';
 
@@ -55,7 +56,8 @@ class _HorseListScreenState extends ConsumerState<HorseListScreen> {
     final modifiable = palier.autorise(Fonction.modifierPartants);
     final calculable = palier.autorise(Fonction.calculLocal);
     // Un pronostic publié n'existe que pour une course du programme.
-    final duProgramme = ref.watch(pronosticContextProvider.select((p) => p.courseId != null));
+    final courseId = ref.watch(pronosticContextProvider.select((p) => p.courseId));
+    final duProgramme = courseId != null;
     final lectureSeule = !palier.enChargement && !modifiable;
 
     return Scaffold(
@@ -67,6 +69,12 @@ class _HorseListScreenState extends ConsumerState<HorseListScreen> {
               icon: const Icon(Icons.tune),
               tooltip: 'Configuration course',
               onPressed: () => _ouvrir(const RaceConfigScreen(depuisPartants: true)),
+            ),
+          if (duProgramme)
+            IconButton(
+              icon: const Icon(Icons.insights),
+              tooltip: 'Pronostic publié',
+              onPressed: () => _ouvrir(PronosticPublieScreen(courseId: courseId)),
             ),
           const EtoileSuiviCourse(),
         ],

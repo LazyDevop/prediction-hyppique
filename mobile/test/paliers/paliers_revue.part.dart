@@ -64,7 +64,7 @@ void _testsRevue() {
       env.horloge.avancer(const Duration(days: 8));
       await tester.pump(const Duration(days: 8));
       await _attendre(tester);
-      expect(find.text(messagePronosticIndisponible), findsOneWidget);
+      expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
       expect(env.pronostics.envoyes, hasLength(1));
     });
 
@@ -79,7 +79,7 @@ void _testsRevue() {
       expect(env.c.read(palierProvider).verification, isTrue);
       expect(find.byType(ComboBlock), findsNothing);
       expect(find.byType(LockedFeature), findsNothing);
-      expect(find.text(messagePronosticIndisponible), findsNothing);
+      expect(find.text(messagePronosticPublieIndisponible), findsNothing);
       expect(env.c.read(resultsProvider), same(resultat));
 
       env.compte.activerPass(
@@ -99,7 +99,7 @@ void _testsRevue() {
       await _jusquAuxResultats(tester);
       env.compte.enPanne = true;
       await _echeance(tester, env);
-      expect(find.text(messagePronosticIndisponible), findsOneWidget);
+      expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
       expect(find.text('Réessayer'), findsOneWidget);
     });
 
@@ -201,7 +201,7 @@ void _testsRevue() {
     await _toucher(tester, _cta);
     for (final l in [800.0, 1280.0]) {
       await _largeur(tester, l);
-      expect(find.text(messagePronosticIndisponible), findsOneWidget);
+      expect(find.text(messagePronosticPublieIndisponible), findsOneWidget);
       expect(find.byType(LockedFeature), findsNWidgets(2));
       expect(env.c.read(resultsProvider), isNull);
     }

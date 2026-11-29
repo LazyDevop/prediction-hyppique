@@ -74,3 +74,32 @@ class ParticipationOut(BaseModel):
     driver: Optional[str]
     entraineur: Optional[str]
     performances: List[PerformanceHistoriqueOut]
+
+
+class ChevalPronosticOut(BaseModel):
+    num_pmu: int
+    nom: Optional[str]
+    probabilite: float
+    # 1 = plus forte probabilité, calculé côté serveur pour que l'app et le
+    # dashboard affichent le même classement.
+    rang: int
+
+
+class PronosticPublieOut(BaseModel):
+    """Dernier pronostic publié (variante "ml") d'une course : un seul
+    horizon, jamais la liste de tous les horizons, ni value, mise, cote ou
+    probabilité fondamentale."""
+
+    course_id: int
+    horizon: str
+    publie_le: datetime
+    degrade: bool
+    chevaux: List[ChevalPronosticOut]
+
+    @field_validator("publie_le")
+    @classmethod
+    def _marquer_utc(cls, v: datetime) -> datetime:
+        # `cree_le` est stocké naïf en UTC.
+        if v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc)

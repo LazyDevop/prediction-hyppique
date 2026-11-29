@@ -7,6 +7,7 @@ import '../../models/historique_performance.dart';
 import '../../models/horse.dart';
 import '../../models/performance.dart';
 import '../../models/programme_extrait.dart';
+import '../../models/pronostic_publie.dart';
 
 /// Interface minimale pour permettre à CourseRepository de recevoir un faux
 /// client en test (spec-3-5) sans mocker Dio — ApiClient reste la seule
@@ -34,10 +35,17 @@ abstract class PronosticsApi {
   Future<void> envoyerPronostic(Map<String, Object?> pronostic);
 }
 
+/// Lecture du dernier pronostic publié par le serveur pour une course du
+/// programme — même convention que `CoursesApi`. `null` : aucun pronostic
+/// publié (404) ; les autres erreurs remontent à l'appelant.
+abstract class PronosticPublieApi {
+  Future<PronosticPublie?> getPronosticPublie(int courseId);
+}
+
 /// Client HTTP vers le backend — section 6 du document mobile. Ne JAMAIS
 /// embarquer de clé API tierce ici : l'extraction vision passe entièrement
 /// par le backend (section 6.3).
-class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi {
+class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi, PronosticPublieApi {
   final Dio _dio;
 
   /// Surchargeable au build (`--dart-define=API_BASE_URL=http://localhost:8000`)
@@ -57,10 +65,12 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi {
   /// toujours ignoré, même s'il a été passé par erreur au build : aucun
   /// en-tête n'est envoyé et rien n'est journalisé. [releaseMode] n'existe
   /// que pour que les tests (toujours en debug) couvrent ce cas.
+  /// [adaptateur] : transport HTTP de test, sans appel réseau.
   ApiClient({
     String baseUrl = defaultBaseUrl,
     String accesRestreintSecret = defaultAccesRestreintSecret,
     bool releaseMode = kReleaseMode,
+    HttpClientAdapter? adaptateur,
   }) : _dio = Dio(BaseOptions(
           baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 10),
@@ -69,7 +79,11 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi {
             if (!releaseMode && accesRestreintSecret.isNotEmpty)
               'Authorization': 'Bearer $accesRestreintSecret',
           },
-        ));
+        )) {
+    // Tests uniquement : remplace le transport HTTP, options et en-têtes
+    // inchangés. Absent, Dio garde son adaptateur par défaut.
+    if (adaptateur != null) _dio.httpClientAdapter = adaptateur;
+  }
 
   /// En-têtes de base de Dio, exposés pour les tests uniquement.
   @visibleForTesting
@@ -128,6 +142,19 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi {
   @override
   Future<void> envoyerPronostic(Map<String, Object?> pronostic) async {
     await _dio.post('/pronostics', data: pronostic);
+  }
+
+  /// `GET /courses/{id}/pronostic-publie` : 404 (course inconnue ou aucun
+  /// pronostic publié) → `null`, jamais un pronostic inventé.
+  @override
+  Future<PronosticPublie?> getPronosticPublie(int courseId) async {
+    try {
+      final response = await _dio.get('/courses/$courseId/pronostic-publie');
+      return PronosticPublie.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      rethrow;
+    }
   }
 
   Horse _horseFromJson(Map<String, dynamic> json) {
