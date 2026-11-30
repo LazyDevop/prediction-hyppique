@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, List, Optional, Set, Tuple
 
 from app.data import pmu_client
+from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,10 @@ def boucle(repository: Repository, passages: Optional[int] = None, horloge: Call
     n = 0
     while passages is None or n < passages:
         n += 1
+        if not base_a_jour_sinon_signaler(repository):
+            # Base pas à la révision du code : rien d'écrit, nouvel essai au passage suivant.
+            attendre(POLL_SECONDS)
+            continue
         maintenant = horloge()
         if maintenant.date() != jour:
             manques_signales.clear()

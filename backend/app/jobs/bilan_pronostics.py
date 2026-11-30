@@ -36,6 +36,7 @@ from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
+from app.data.migration import exiger_base_a_jour
 from app.data.repository import STATUT_PUBLIE, Repository
 
 logger = logging.getLogger(__name__)
@@ -298,6 +299,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parse_args(argv)
     repository = Repository()
+    exiger_base_a_jour(repository)
     fin = args.fin or (date.today() - timedelta(days=1))
     if args.jours is not None:
         debut = fin - timedelta(days=args.jours - 1)

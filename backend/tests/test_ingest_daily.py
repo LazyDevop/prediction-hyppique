@@ -25,8 +25,8 @@ from unittest.mock import call, patch
 
 import pytest
 
+from conftest import repository_migre
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
-from app.data.repository import Repository
 from app.jobs import ingest_daily
 
 
@@ -42,7 +42,7 @@ def repo():
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     yield repository
     _cleanup()
     atexit.unregister(_cleanup)

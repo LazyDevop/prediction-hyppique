@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import List, Optional
 
 from app.data.models import Course
+from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
 from app.engine.combinatoire import build_combinaisons, dossards_des_combinaisons
 from app.engine.constants import terrain_coefficient
@@ -76,6 +77,7 @@ def main() -> None:
     args = parser.parse_args()
 
     repository = Repository()
+    exiger_base_a_jour(repository)
     if args.rejouer:
         rejouer(repository, args.rejouer, datetime.now())
     else:

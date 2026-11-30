@@ -5,9 +5,15 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Story 7.1 : migrations Alembic et script de démarrage de l'api.
+COPY alembic.ini .
+COPY alembic ./alembic
+COPY scripts ./scripts
 COPY app ./app
 
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Migre la base à la révision head (sauvegarde d'abord), puis lance uvicorn
+# (--host 0.0.0.0 --port 8000). Les autres services gardent leur `command:`.
+CMD ["python", "scripts/demarrer_api.py"]

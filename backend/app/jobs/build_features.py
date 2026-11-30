@@ -35,6 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.data.models import Course, Participation
+from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
 from app.model.features import (
     COLONNES, NOMS_COLONNES, NOTE_REGISTRE, PARAMETRES, ConstructeurFeatures, CourseRecord, PartantRecord,
@@ -305,8 +306,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Code de sortie 1 si la construction échoue (aucune sortie partielle)."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parse_args(argv)
+    repository = Repository()
+    exiger_base_a_jour(repository)
     try:
-        construire(Repository(), args.date_debut, args.date_fin, args.sortie)
+        construire(repository, args.date_debut, args.date_fin, args.sortie)
     except Exception:
         logger.exception("Echec de la construction des features")
         return 1

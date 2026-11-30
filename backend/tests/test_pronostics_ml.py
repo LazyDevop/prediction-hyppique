@@ -21,6 +21,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Cheval, CoteInstantanee, Course, Participation, PredictionRun
 from app.data.repository import Repository, version_modele
 from app.jobs import build_features, pronostics_ml
@@ -109,7 +110,7 @@ class ModeleUniforme:
 
 @pytest.fixture
 def repo(tmp_path):
-    repository = Repository(database_url=f"sqlite:///{tmp_path / 'pronostics.db'}")
+    repository = repository_migre(tmp_path / 'pronostics.db')
     yield repository
     repository.engine.dispose()
 
@@ -639,13 +640,13 @@ def test_main_refuse_sans_catboost(monkeypatch, tmp_path):
 
 def test_migration_ajoute_les_colonnes(tmp_path):
     url = f"sqlite:///{tmp_path / 'ancienne.db'}"
-    repository = Repository(database_url=url)
+    repository = Repository(database_url=url, creer_schema=True)
     with repository.engine.begin() as conn:
         conn.execute(text("DROP INDEX uq_prediction_runs_ml_version"))
         conn.execute(text("ALTER TABLE prediction_runs DROP COLUMN horizon"))
         conn.execute(text("ALTER TABLE prediction_chevaux DROP COLUMN probabilite_fondamentale"))
     repository.engine.dispose()
-    repository = Repository(database_url=url)
+    repository = Repository(database_url=url, creer_schema=True)
     assert "horizon" in {c["name"] for c in inspect(repository.engine).get_columns("prediction_runs")}
     assert "probabilite_fondamentale" in {
         c["name"] for c in inspect(repository.engine).get_columns("prediction_chevaux")}
@@ -990,7 +991,7 @@ def _instantane_base(engine):
 
 def test_migration_d_une_ancienne_base_idempotente(tmp_path, caplog):
     url = f"sqlite:///{tmp_path / 'production.db'}"
-    repository = Repository(database_url=url)
+    repository = Repository(database_url=url, creer_schema=True)
     cid = _course_seule(repository)
     avec_artefacts = json.dumps(ModeleUniforme().parametres())
     with repository.engine.begin() as conn:
@@ -1012,7 +1013,7 @@ def test_migration_d_une_ancienne_base_idempotente(tmp_path, caplog):
     repository.engine.dispose()
 
     with caplog.at_level("INFO"):
-        repository = Repository(database_url=url)
+        repository = Repository(database_url=url, creer_schema=True)
     assert any(r.levelname == "WARNING" and "3 pronostic(s) ML" in r.getMessage() for r in caplog.records)
     colonnes = {c["name"] for c in inspect(repository.engine).get_columns("prediction_runs")}
     assert {"modele_version", "donnees_le", "en_evaluation", "statut", "raison_indisponible"} <= colonnes
@@ -1047,7 +1048,7 @@ def test_migration_d_une_ancienne_base_idempotente(tmp_path, caplog):
     repository.engine.dispose()
 
     # Second démarrage : rien ne change.
-    repository = Repository(database_url=url)
+    repository = Repository(database_url=url, creer_schema=True)
     assert _instantane_base(repository.engine) == avant
     repository.engine.dispose()
 

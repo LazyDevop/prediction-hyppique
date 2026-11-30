@@ -66,19 +66,32 @@ def _pragmas_sqlite(dbapi_connection, _connection_record) -> None:
 
 
 class Repository:
-    def __init__(self, database_url: Optional[str] = None):
+    def __init__(self, database_url: Optional[str] = None, creer_schema: bool = False):
+        """Ne crée ni ne modifie jamais le schéma d'une vraie base : c'est
+        Alembic, appliqué par le seul démarrage de l'api
+        (scripts/demarrer_api.py, story 7.1). `creer_schema=True` est
+        réservé aux tests (create_all puis _migrate, comme avant Alembic)."""
         if database_url is None:
             database_url = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
         self.engine = create_engine(database_url, connect_args={"check_same_thread": False})
         if self.engine.dialect.name == "sqlite":
             event.listen(self.engine, "connect", _pragmas_sqlite)
-        Base.metadata.create_all(self.engine)
-        self._migrate()
+        if creer_schema:
+            Base.metadata.create_all(self.engine)
+            self._migrate()
+
+    def revision_a_jour(self) -> bool:
+        """Vrai si la base est à la révision Alembic `head` du code."""
+        from app.data import migration  # import local : migration importe ce module
+
+        return migration.revision_a_jour(self.engine)
 
     def _migrate(self) -> None:
-        """Pas d'Alembic pour ce projet perso (section 6.4 du document
-        backend) : ajout défensif des colonnes manquantes sur les tables déjà
-        créées avant qu'un champ n'existe."""
+        """Mise au format d'une base créée avant Alembic : ajout défensif des
+        colonnes, index et tables manquants (idempotent). Appelée une dernière
+        fois par scripts/demarrer_api.py sur une base non estampillée, avant
+        de l'estampiller à la révision baseline ; toute évolution suivante du
+        schéma passe par une révision Alembic, jamais par ici."""
         inspector = inspect(self.engine)
 
         courses_columns = {col["name"] for col in inspector.get_columns("courses")}
@@ -217,6 +230,13 @@ class Repository:
                     CREATE UNIQUE INDEX IF NOT EXISTS uq_prediction_runs_ml_version
                     ON prediction_runs (course_id, horizon, modele_version) WHERE variante = 'ml'
                 """))
+
+        # Colonne ajoutée par ALTER sur les anciennes bases : create_all n'y
+        # a jamais créé l'index que models.py déclare (index=True).
+        with self.engine.begin() as conn:
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_prediction_runs_installation_id ON prediction_runs (installation_id)"
+            ))
 
         cheval_columns = {col["name"] for col in inspect(self.engine).get_columns("prediction_chevaux")}
         for nom in ("top2", "top3", "top4", "value", "mise", "probabilite_fondamentale"):

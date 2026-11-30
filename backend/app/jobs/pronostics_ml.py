@@ -44,6 +44,7 @@ from datetime import date, datetime, time as heure_du_jour, timedelta, tzinfo
 from typing import Callable, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
+from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
 from app.jobs.build_features import lire_courses_du_jour, lire_jours
@@ -351,6 +352,10 @@ def boucle(
     n = 0
     while passages is None or n < passages:
         n += 1
+        if not base_a_jour_sinon_signaler(repository):
+            # Base pas à la révision du code : rien d'écrit, nouvelle passe plus tard.
+            attendre(POLL_SECONDS)
+            continue
         try:
             maintenant = horloge()
             jour = jour_programme(maintenant, heure)

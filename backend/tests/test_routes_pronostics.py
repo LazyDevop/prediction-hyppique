@@ -8,10 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, selectinload
 
+from conftest import repository_migre
 from app.api import routes_pronostics
 from app.data.models import PredictionRun
 from app.data.pmu_client import CourseInfo
-from app.data.repository import Repository
 from app.main import app
 
 client = TestClient(app)
@@ -31,7 +31,7 @@ def repo(monkeypatch):
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     monkeypatch.setattr(routes_pronostics, "repository", repository)
     yield repository
     repository.engine.dispose()

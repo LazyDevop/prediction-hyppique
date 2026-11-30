@@ -3,6 +3,7 @@ import os
 import time
 from datetime import date, datetime, timedelta
 
+from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
 from app.jobs.ingest_daily import rafraichir_terrains_du_jour, run
 from app.jobs.predict import predire_courses_a_venir
@@ -14,9 +15,12 @@ CHECK_INTERVAL_SECONDS = 60
 TERRAIN_REFRESH_INTERVAL = timedelta(hours=1)
 
 
-def main() -> None:
+def main(attendre=time.sleep) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     repository = Repository()
+    # Rien n'est écrit tant que la base n'est pas à la révision du code
+    # (migrée par le démarrage de l'api) : attente puis nouvel essai.
+    attendre_base_a_jour(repository, attendre)
     last_run: date = None
     last_terrain_refresh: datetime = None
 
@@ -33,6 +37,7 @@ def main() -> None:
         logger.exception("Echec de l'ingestion au démarrage")
 
     while True:
+        attendre_base_a_jour(repository, attendre)
         now = datetime.now()
         if now.hour == RUN_HOUR and last_run != now.date():
             try:

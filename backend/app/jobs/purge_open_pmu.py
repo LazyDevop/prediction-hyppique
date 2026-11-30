@@ -20,6 +20,7 @@ from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.data.models import Cheval, Participation, PerformanceHistorique
+from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,9 @@ def main() -> None:
     parser.add_argument("--executer", action="store_true", help="Supprimer réellement (sinon simulation)")
     args = parser.parse_args()
 
-    bilan = purger(Repository(), executer=args.executer)
+    repository = Repository()
+    exiger_base_a_jour(repository)
+    bilan = purger(repository, executer=args.executer)
     logger.info(
         "%s : %d ligne(s) open-pmu, %d cheval(aux) orphelin(s)",
         "Supprimé" if bilan.execute else "Simulation, rien supprimé", bilan.lignes, bilan.chevaux_orphelins,

@@ -16,3 +16,6 @@ catboost==1.2.10
 # Base des fuseaux pour zoneinfo (Europe/Paris, PRONOSTICS_HEURE) : absente
 # de Windows et des images Python minimales.
 tzdata==2026.6
+# Migrations du schéma serveur (story 7.1) : seul le démarrage de l'api
+# (scripts/demarrer_api.py) les applique.
+alembic==1.20.0

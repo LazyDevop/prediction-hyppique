@@ -7,8 +7,8 @@ from datetime import date, datetime
 import pytest
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Cheval, CoteInstantanee, Course, Participation
-from app.data.repository import Repository
 from app.jobs import bilan_pronostics as bp
 
 JOUR = date(2026, 11, 15)
@@ -16,7 +16,7 @@ JOUR = date(2026, 11, 15)
 
 @pytest.fixture
 def repo(tmp_path):
-    repository = Repository(database_url=f"sqlite:///{tmp_path / 'bilan.db'}")
+    repository = repository_migre(tmp_path / 'bilan.db')
     yield repository
     repository.engine.dispose()
 

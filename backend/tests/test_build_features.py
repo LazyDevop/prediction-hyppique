@@ -10,8 +10,8 @@ from datetime import date
 import pytest
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Cheval, Course, Participation
-from app.data.repository import Repository
 from app.jobs import build_features
 from app.model.features import COLONNES, NOMS_COLONNES, PARAMETRES, type_colonne
 
@@ -23,7 +23,7 @@ D3 = date(2025, 3, 16)
 
 @pytest.fixture
 def repo(tmp_path):
-    repository = Repository(database_url=f"sqlite:///{tmp_path / 'features.db'}")
+    repository = repository_migre(tmp_path / 'features.db')
     yield repository
     # Libère le fichier avant que tmp_path ne soit nettoyé (Windows).
     repository.engine.dispose()
@@ -187,6 +187,7 @@ def test_main_code_de_sortie_en_echec(monkeypatch, tmp_path):
         raise RuntimeError("panne")
 
     monkeypatch.setattr(build_features, "Repository", lambda: None)
+    monkeypatch.setattr(build_features, "exiger_base_a_jour", lambda _repository: None)
     monkeypatch.setattr(build_features, "construire", panne)
     code = build_features.main(["--date-debut", "2025-03-02", "--date-fin", "2025-03-09",
                                 "--sortie", str(tmp_path / "f.csv.gz")])

@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Cheval, Course, Participation, PerformanceHistorique
-from app.data.repository import Repository
 from app.jobs.purge_open_pmu import purger
 
 
@@ -18,7 +18,7 @@ from app.jobs.purge_open_pmu import purger
 def repo():
     fd, path = tempfile.mkstemp(suffix=".db", prefix="test_purge_open_pmu_")
     os.close(fd)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     yield repository
     repository.engine.dispose()
     os.remove(path)

@@ -11,10 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.api import routes_chevaux
 from app.data.models import Cheval, PerformanceHistorique
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
-from app.data.repository import Repository
 from app.main import app
 
 client = TestClient(app)
@@ -32,7 +32,7 @@ def repo(monkeypatch):
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     monkeypatch.setattr(routes_chevaux, "repository", repository)
     yield repository
     repository.engine.dispose()

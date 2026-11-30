@@ -28,6 +28,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Cheval, Course, Participation, PerformanceHistorique
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
 from app.data.repository import Repository
@@ -49,7 +50,7 @@ def repo():
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     yield repository
     _cleanup()
     # Le nettoyage explicite ci-dessus vient de tourner : desenregistrer
@@ -572,7 +573,7 @@ def test_save_partants_stocke_l_horodatage_des_cotes(repo):
 
 def test_migration_ajoute_les_horodatages_de_cote_sans_perte(tmp_path):
     url = f"sqlite:///{tmp_path / 'ancienne.db'}"
-    repo = Repository(database_url=url)
+    repo = Repository(database_url=url, creer_schema=True)
     course = repo.upsert_course(make_course_info())
     repo.save_partants(course.id, [make_partant_info()])
     # Base créée avant le changement : colonnes absentes.
@@ -581,7 +582,7 @@ def test_migration_ajoute_les_horodatages_de_cote_sans_perte(tmp_path):
         conn.execute(text("ALTER TABLE participations DROP COLUMN cote_direct_le"))
     repo.engine.dispose()
 
-    repo = Repository(database_url=url)
+    repo = Repository(database_url=url, creer_schema=True)
 
     colonnes = {c["name"] for c in inspect(repo.engine).get_columns("participations")}
     assert {"cote_reference_le", "cote_direct_le"} <= colonnes

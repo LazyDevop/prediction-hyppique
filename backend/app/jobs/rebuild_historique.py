@@ -27,6 +27,7 @@ from typing import List, Optional, Tuple
 
 from app.data import pmu_client
 from app.jobs import predict
+from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -159,7 +160,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     tranche est à relancer."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parse_args(argv)
-    bilan = rebuild_plage(Repository(), args.date_debut, args.date_fin, rejouer=not args.sans_rejeu)
+    repository = Repository()
+    # Jamais un code de sortie non nul pour une base pas encore migrée
+    # (rebuild_file.sh compterait un passage perdu) : attente puis reprise.
+    attendre_base_a_jour(repository)
+    bilan = rebuild_plage(repository, args.date_debut, args.date_fin, rejouer=not args.sans_rejeu)
     return 1 if bilan.jours_en_echec or bilan.courses_en_echec else 0
 
 

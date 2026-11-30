@@ -29,7 +29,12 @@ def _cleanup_tmp_db() -> None:
 
 
 atexit.register(_cleanup_tmp_db)
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp_db_path}")
+
+from conftest import creer_base_migree  # noqa: E402
+
+# Les routeurs ne créent plus le schéma (story 7.1) : base migrée à head.
+if "DATABASE_URL" not in os.environ:
+    os.environ["DATABASE_URL"] = creer_base_migree(_tmp_db_path)
 
 from fastapi.testclient import TestClient
 

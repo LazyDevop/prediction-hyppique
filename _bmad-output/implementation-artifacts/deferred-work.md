@@ -301,6 +301,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
   summary: Alembic revision for the prediction_runs columns modele_version, donnees_le, en_evaluation, statut (CHECK), raison_indisponible and the partial unique index uq_prediction_runs_ml_version (course_id, horizon, modele_version) WHERE variante = 'ml', plus the models/migrations concordance test (empty autogenerate diff).
   evidence: 11.1 shipped them through Repository._migrate (SQLite ADD COLUMN, one-time modele_version backfill from parametres, old index uq_prediction_runs_ml_horizon dropped); story 7.1 replaces that mechanism with Alembic. The model already declares both sqlite_where and postgresql_where.
+  resolved: Story 7.1 (spec-7-1-alembic.md) — the baseline revision `0001_baseline` declares these columns, the CHECK and the partial index (sqlite_where and postgresql_where); `tests/test_migration.py::test_modeles_et_migrations_concordent` asserts an empty autogenerate diff against `upgrade head`.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
   summary: The daily bilan mixes model versions within one race (latest row per horizon regardless of `modele_version`) and never groups results by version.
@@ -311,3 +312,17 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
   summary: `courses_evaluables("ml")` and `pronostics_du_jour` do not filter `statut='publie'`; `pronostics_du_jour` would crash on an `indisponible` row if ever called with "ml".
   evidence: Review of 11.1 — no current caller uses them with "ml" (dashboard is limited to live/rejeu/app), but a future one would.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-alembic.md`
+  summary: OWNER TASK, blocks stories 7.2 and 7.3 — check the production VPS: the PostgreSQL major version available, the driver (psycopg 3 or psycopg2) and its wheel on the SSE2-only CPU, Traefik v3 (version to pin), and `age` running on that CPU. Then pin them in the architecture Stack section.
+  evidence: Owner decision 2026-11-30 ("L"): production is the local Docker for now; the VPS check waits for the owner's VPS access. Story 7.1 shipped without it (Alembic on SQLite only); 7.2 (PostgreSQL) and 7.3 (Traefik, HTTPS) cannot start until it is done.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-alembic.md`
+  summary: The startup row-count check refuses any migration that removes rows; a future revision that legitimately deduplicates or purges needs a per-revision allowance.
+  evidence: Review of 7.1 — `demarrer_api.py` compares counts before/after with no escape hatch.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-alembic.md`
+  summary: Deployment procedure for a migrating release: stop every service, start `api` alone until it serves, then start the others; write it as a runbook with how to restore a `.avant-<rev>.bak`.
+  evidence: Review of 7.1 — containers from an older image have no revision guard and could write while `api` migrates the shared SQLite file.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-alembic.md`
+  summary: The baseline revision (Boolean server defaults '0'/'1', `postgresql_where` index) and the concordance test have only run on SQLite; run them on PostgreSQL in story 7.2.
+  evidence: Review of 7.1 — no PostgreSQL in the repo yet.

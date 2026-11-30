@@ -3,6 +3,7 @@ import logging
 from datetime import date, timedelta
 
 from app.data import pmu_client
+from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def main() -> None:
     args = parser.parse_args()
 
     repository = Repository()
+    exiger_base_a_jour(repository)
     run(repository, args.date, args.days_ahead)
 
 

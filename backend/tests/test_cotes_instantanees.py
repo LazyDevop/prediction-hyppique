@@ -13,10 +13,10 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data import pmu_client
 from app.data.models import CoteInstantanee, Course, Participation
 from app.data.pmu_client import CourseInfo, PartantInfo
-from app.data.repository import Repository
 from app.jobs import cotes_instantanees
 
 JOUR = date(2026, 11, 10)
@@ -42,7 +42,7 @@ def repo():
                 pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     yield repository
     repository.engine.dispose()
     _cleanup()

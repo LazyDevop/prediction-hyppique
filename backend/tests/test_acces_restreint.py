@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from conftest import creer_base_migree
 from app.api.acces_restreint import installer, secret_valide
 
 SECRET = "s3cret-de-test-7-8-assez-long"
@@ -252,6 +253,8 @@ _SCRIPT_CABLAGE = textwrap.dedent("""
 
 def _env_sous_processus(tmp_path: Path, **variables: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("ACCES_RESTREINT_SECRET", "APP_ENV")}
+    # Les routeurs ne créent plus le schéma (story 7.1) : base migrée à head.
+    creer_base_migree(tmp_path / "cablage.db")
     env["DATABASE_URL"] = f"sqlite:///{(tmp_path / 'cablage.db').as_posix()}"
     env["PYTHONPATH"] = str(BACKEND)
     env.update(variables)

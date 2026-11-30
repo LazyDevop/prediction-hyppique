@@ -1,0 +1,726 @@
+"""Story 7.1 : migrations Alembic, démarrage de l'api, garde des services.
+
+Voir _bmad-output/implementation-artifacts/spec-7-1-alembic.md (matrice des
+cas). Chaque test travaille sur sa propre base SQLite temporaire."""
+
+import ast
+import importlib.util
+import os
+import shutil
+import sys
+import time
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.migration import MigrationContext
+from sqlalchemy import create_engine, inspect, text
+
+import conftest
+from conftest import creer_base_migree, repository_migre
+from app.data import migration
+from app.data.models import Base
+from app.data.repository import Repository
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+def _charger_demarrer_api():
+    spec = importlib.util.spec_from_file_location("demarrer_api", BACKEND / "scripts" / "demarrer_api.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+demarrer_api = _charger_demarrer_api()
+
+
+class Lanceur:
+    def __init__(self):
+        self.appels = 0
+
+    def __call__(self):
+        self.appels += 1
+
+
+def _url(chemin: Path) -> str:
+    return f"sqlite:///{chemin}"
+
+
+def _demarrer(monkeypatch, chemin: Path):
+    monkeypatch.setenv("DATABASE_URL", _url(chemin))
+    lanceur = Lanceur()
+    code = demarrer_api.main([], lancer=lanceur)
+    return code, lanceur.appels
+
+
+def _revision(chemin: Path):
+    engine = create_engine(_url(chemin))
+    try:
+        return migration.revision_base(engine)
+    finally:
+        engine.dispose()
+
+
+def _compter(chemin: Path):
+    engine = create_engine(_url(chemin))
+    try:
+        return migration.compter_lignes(engine)
+    finally:
+        engine.dispose()
+
+
+def _bak(chemin: Path):
+    return sorted(p.name for p in chemin.parent.glob(f"{chemin.name}.avant-*.bak"))
+
+
+def _peupler(engine) -> None:
+    """Quelques lignes dans chaque table (SQL brut : indépendant des modèles)."""
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO courses (id, date, numero_reunion, numero_course, hippodrome, discipline, finalisee, source) "
+            "VALUES (1, '2026-11-14', 1, 1, 'DEAUVILLE', 'plat', 0, 'pmu'), "
+            "(2, '2026-11-14', 1, 2, 'DEAUVILLE', 'plat', 0, 'pmu')"
+        ))
+        conn.execute(text("INSERT INTO chevaux (id, nom_normalise) VALUES (1, 'ALPHA'), (2, 'BETA')"))
+        conn.execute(text(
+            "INSERT INTO participations (id, course_id, cheval_id, num_pmu, inedit) VALUES (1, 1, 1, 1, 0), (2, 1, 2, 2, 0)"
+        ))
+        conn.execute(text(
+            "INSERT INTO performances_historiques (cheval_id, participation_id, date_course, hippodrome, source) "
+            "VALUES (1, 1, '2026-10-01', 'CHANTILLY', 'pmu'), (2, 2, NULL, NULL, 'pmu'), (2, 2, NULL, NULL, 'pmu')"
+        ))
+        conn.execute(text(
+            "INSERT INTO prediction_runs (id, course_id, cree_le, variante, degradee, manques) "
+            "VALUES (1, 1, '2026-11-14 07:00:00', 'live', 0, '[]')"
+        ))
+        conn.execute(text(
+            "INSERT INTO prediction_chevaux (run_id, num_pmu, probabilite) VALUES (1, 1, 0.6), (1, 2, 0.4)"
+        ))
+        conn.execute(text(
+            "INSERT INTO cotes_instantanees (course_id, participation_id, num_pmu, cible_minutes, pris_le) "
+            "VALUES (1, 1, 1, 60, '2026-11-14 12:00:00')"
+        ))
+
+
+def _base_ancien_format(chemin: Path) -> None:
+    """Base de production d'avant Alembic : tables créées par l'ancien
+    Repository(), colonnes ajoutées depuis absentes, pas d'alembic_version."""
+    repository = Repository(_url(chemin), creer_schema=True)
+    with repository.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE participations DROP COLUMN cote_reference_le"))
+        conn.execute(text("ALTER TABLE participations DROP COLUMN cote_direct_le"))
+        conn.execute(text("DROP INDEX uq_prediction_runs_ml_version"))
+        conn.execute(text("DROP INDEX ix_prediction_runs_installation_id"))
+        conn.execute(text("ALTER TABLE prediction_runs DROP COLUMN installation_id"))
+        conn.execute(text("ALTER TABLE prediction_chevaux DROP COLUMN probabilite_fondamentale"))
+    _peupler(repository.engine)
+    repository.engine.dispose()
+
+
+# -- Repository ne touche plus au schéma -------------------------------------
+
+def test_repository_ne_cree_pas_le_schema(tmp_path):
+    repository = Repository(_url(tmp_path / "neuve.db"))
+    assert inspect(repository.engine).get_table_names() == []
+    assert not repository.revision_a_jour()
+    repository.engine.dispose()
+
+
+def test_repository_d_une_base_migree_est_a_jour(tmp_path):
+    repository = repository_migre(tmp_path / "migree.db")
+    assert repository.revision_a_jour()
+    repository.engine.dispose()
+
+
+# -- Démarrage de l'api (matrice, lignes 1 à 6) ------------------------------
+
+def test_base_vide_migree_sans_sauvegarde(monkeypatch, tmp_path):
+    chemin = tmp_path / "hippique.db"
+
+    assert _demarrer(monkeypatch, chemin) == (0, 1)
+
+    assert _revision(chemin) == migration.revision_head()
+    assert _bak(chemin) == []
+
+
+def test_base_ancien_format_sauvegardee_migree_puis_rien_au_second_demarrage(monkeypatch, tmp_path):
+    chemin = tmp_path / "hippique.db"
+    _base_ancien_format(chemin)
+    avant = _compter(chemin)
+
+    assert _demarrer(monkeypatch, chemin) == (0, 1)
+
+    head = migration.revision_head()
+    assert _revision(chemin) == head
+    assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
+    assert _compter(chemin) == avant
+    # La sauvegarde est la base d'avant, intacte et non estampillée.
+    assert _revision(tmp_path / f"hippique.db.avant-{head}.bak") is None
+    assert _compter(tmp_path / f"hippique.db.avant-{head}.bak") == avant
+    engine = create_engine(_url(chemin))
+    colonnes = {c["name"] for c in inspect(engine).get_columns("participations")}
+    index = {i["name"] for i in inspect(engine).get_indexes("prediction_runs")}
+    engine.dispose()
+    assert {"cote_reference_le", "cote_direct_le"} <= colonnes
+    assert {"uq_prediction_runs_ml_version", "ix_prediction_runs_installation_id"} <= index
+    mtime = (tmp_path / f"hippique.db.avant-{head}.bak").stat().st_mtime
+
+    # Second démarrage : rien à faire, aucune nouvelle sauvegarde.
+    assert _demarrer(monkeypatch, chemin) == (0, 1)
+    assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
+    assert (tmp_path / f"hippique.db.avant-{head}.bak").stat().st_mtime == mtime
+    assert _compter(chemin) == avant
+
+
+def test_base_a_head_ni_sauvegarde_ni_migration(monkeypatch, tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+
+    appels = []
+    monkeypatch.setattr(demarrer_api.command, "upgrade", lambda *a, **k: appels.append(a))
+    assert _demarrer(monkeypatch, chemin) == (0, 1)
+
+    assert appels == []
+    assert _bak(chemin) == []
+
+
+REVISION_TEST = '''
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0002_test"
+down_revision = "{precedente}"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+{corps}
+
+
+def downgrade():
+    pass
+'''
+
+
+@pytest.fixture
+def revision_suivante(monkeypatch, tmp_path):
+    """Copie d'alembic/ avec une révision 0002_test après la baseline ;
+    `corps` est le corps de son upgrade()."""
+    conftest._chemin_gabarit()  # gabarit des autres tests construit au vrai head, avant le changement
+
+    def installer(corps: str) -> str:
+        dossier = tmp_path / "alembic_copie"
+        dossier.mkdir()
+        shutil.copy(BACKEND / "alembic.ini", dossier / "alembic.ini")
+        shutil.copytree(BACKEND / "alembic", dossier / "alembic", ignore=shutil.ignore_patterns("__pycache__"))
+        (dossier / "alembic" / "versions" / "0002_test.py").write_text(
+            REVISION_TEST.format(precedente=migration.REVISION_BASELINE, corps=corps), encoding="utf-8")
+        monkeypatch.setattr(migration, "CHEMIN_ALEMBIC_INI", dossier / "alembic.ini")
+        migration._script.cache_clear()
+        return "0002_test"
+
+    yield installer
+    migration._script.cache_clear()
+
+
+def test_base_en_retard_sauvegardee_puis_migree(monkeypatch, tmp_path, revision_suivante):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    repository = Repository(_url(chemin))
+    _peupler(repository.engine)
+    repository.engine.dispose()
+    avant = _compter(chemin)
+    head = revision_suivante('    op.create_table("table_test", sa.Column("id", sa.Integer, primary_key=True))')
+
+    assert _demarrer(monkeypatch, chemin) == (0, 1)
+
+    assert _revision(chemin) == head
+    assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
+    assert _revision(tmp_path / f"hippique.db.avant-{head}.bak") == migration.REVISION_BASELINE
+    apres = _compter(chemin)
+    assert apres.pop("table_test") == 0
+    assert apres == avant
+
+
+def test_migration_en_echec_sans_uvicorn_sauvegarde_gardee(monkeypatch, tmp_path, caplog, revision_suivante):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    head = revision_suivante('    raise RuntimeError("panne de migration")')
+
+    code, lancements = _demarrer(monkeypatch, chemin)
+
+    assert code != 0 and lancements == 0
+    assert any(r.levelname == "ERROR" and "Migration de la base en échec" in r.getMessage() for r in caplog.records)
+    assert "panne de migration" in caplog.text
+    assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
+    assert _revision(chemin) == migration.REVISION_BASELINE
+
+
+def test_migration_qui_perd_des_lignes_refusee(monkeypatch, tmp_path, caplog, revision_suivante):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    repository = Repository(_url(chemin))
+    _peupler(repository.engine)
+    repository.engine.dispose()
+    revision_suivante('    op.execute("DELETE FROM chevaux WHERE id = 2")')
+
+    code, lancements = _demarrer(monkeypatch, chemin)
+
+    assert (code, lancements) == (1, 0)
+    assert "Lignes perdues" in caplog.text
+
+
+def test_echec_repris_au_redemarrage_garde_la_premiere_sauvegarde(monkeypatch, tmp_path, revision_suivante):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    head = revision_suivante('    raise RuntimeError("panne de migration")')
+    _demarrer(monkeypatch, chemin)
+    sauvegarde = tmp_path / f"hippique.db.avant-{head}.bak"
+    mtime = sauvegarde.stat().st_mtime
+
+    assert _demarrer(monkeypatch, chemin)[0] != 0
+
+    assert _bak(chemin) == [sauvegarde.name]
+    assert sauvegarde.stat().st_mtime == mtime
+
+
+def test_quatrieme_sauvegarde_supprime_la_plus_ancienne(tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    maintenant = time.time()
+    for i, revision in enumerate(("r1", "r2", "r3")):
+        ancienne = tmp_path / f"hippique.db.avant-{revision}.bak"
+        ancienne.write_bytes(b"x")
+        os.utime(ancienne, (maintenant - 300 + i, maintenant - 300 + i))
+
+    nouvelle = migration.sauvegarder(_url(chemin), "r4")
+
+    assert _bak(chemin) == ["hippique.db.avant-r2.bak", "hippique.db.avant-r3.bak", "hippique.db.avant-r4.bak"]
+    assert nouvelle.read_bytes() and _revision(nouvelle) == migration.revision_head()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_sauvegarde_refusee_hors_sqlite():
+    with pytest.raises(RuntimeError):
+        migration.sauvegarder("postgresql://u@h/base", "r1")
+
+
+def test_sauvegarde_refusee_sans_place_libre(monkeypatch, tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    taille = chemin.stat().st_size
+    monkeypatch.setattr(migration.shutil, "disk_usage",
+                        lambda _p: shutil._ntuple_diskusage(10 ** 12, 10 ** 12, int(1.1 * taille)))
+
+    with pytest.raises(RuntimeError, match="Place insuffisante"):
+        migration.sauvegarder(_url(chemin), "r1")
+
+    assert _bak(chemin) == [] and not list(tmp_path.glob("*.tmp"))
+
+
+def test_sauvegarde_en_echec_supprime_le_temporaire(monkeypatch, tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+
+    def replace_en_panne(_src, _dst):
+        assert list(tmp_path.glob("*.tmp"))  # la copie a bien commencé
+        raise OSError("disque en panne")
+
+    monkeypatch.setattr(migration.os, "replace", replace_en_panne)
+
+    with pytest.raises(OSError, match="disque en panne"):
+        migration.sauvegarder(_url(chemin), "r1")
+
+    assert _bak(chemin) == [] and not list(tmp_path.glob("*.tmp"))
+
+
+def test_ancienne_sauvegarde_non_supprimable_n_arrete_pas_la_migration(monkeypatch, tmp_path, caplog):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    maintenant = time.time()
+    for i, revision in enumerate(("r1", "r2", "r3")):
+        ancienne = tmp_path / f"hippique.db.avant-{revision}.bak"
+        ancienne.write_bytes(b"x")
+        os.utime(ancienne, (maintenant - 300 + i, maintenant - 300 + i))
+    unlink = Path.unlink
+
+    def unlink_verrouille(self, *args, **kwargs):
+        if self.name == "hippique.db.avant-r1.bak":
+            raise PermissionError("fichier verrouillé")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink_verrouille)
+
+    nouvelle = migration.sauvegarder(_url(chemin), "r4")
+
+    assert nouvelle.exists()
+    assert "hippique.db.avant-r1.bak" in _bak(chemin)
+    assert any(r.levelname == "WARNING" and "impossible à supprimer" in r.getMessage() for r in caplog.records)
+
+
+def test_downgrade_de_la_baseline_interdit(tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+
+    with pytest.raises(RuntimeError, match="downgrade de la baseline interdit"):
+        command.downgrade(migration.config_alembic(_url(chemin)), "base")
+
+    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert "courses" in _compter(chemin)
+
+
+def test_revision_inconnue_du_code_refuse_le_demarrage(monkeypatch, tmp_path, caplog):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    engine = create_engine(_url(chemin))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '9999_futur'"))
+    engine.dispose()
+
+    assert _demarrer(monkeypatch, chemin) == (1, 0)
+
+    attendu = (f"Base à la révision 9999_futur, inconnue du code (code à {migration.revision_head()}) : "
+               "redéployer une image à jour ou restaurer une sauvegarde")
+    assert attendu in caplog.text
+    assert _bak(chemin) == [] and _revision(chemin) == "9999_futur"
+
+    # Les services disent la même chose.
+    caplog.clear()
+    repository = Repository(_url(chemin))
+    assert not migration.base_a_jour_sinon_signaler(repository)
+    repository.engine.dispose()
+    assert any(r.levelname == "ERROR" and attendu in r.getMessage() for r in caplog.records)
+
+
+def test_table_alembic_version_vide_refuse_le_demarrage(monkeypatch, tmp_path, caplog):
+    chemin = tmp_path / "hippique.db"
+    _base_ancien_format(chemin)
+    engine = create_engine(_url(chemin))
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE {migration.TABLE_VERSION} (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+    engine.dispose()
+
+    assert _demarrer(monkeypatch, chemin) == (1, 0)
+
+    assert "présente mais vide" in caplog.text
+    assert _bak(chemin) == []
+    engine = create_engine(_url(chemin))
+    with engine.connect() as conn:
+        assert conn.execute(text(f"SELECT COUNT(*) FROM {migration.TABLE_VERSION}")).scalar() == 0
+    # Ni _migrate (colonne toujours absente) ni estampille.
+    assert "cote_reference_le" not in {c["name"] for c in inspect(engine).get_columns("participations")}
+    engine.dispose()
+
+
+# -- Services et jobs : rien d'écrit tant que la base n'est pas à head --------
+
+@pytest.fixture
+def base_pas_a_jour(tmp_path):
+    """Base au schéma complet mais non estampillée (jamais migrée par l'api)."""
+    chemin = tmp_path / "pas_a_jour.db"
+    _base_ancien_format(chemin)
+    repository = Repository(_url(chemin))
+    yield repository
+    repository.engine.dispose()
+
+
+def test_boucle_des_cotes_n_ecrit_rien_et_reessaie(base_pas_a_jour, caplog, monkeypatch):
+    from app.jobs import cotes_instantanees
+
+    def interdit(*_a, **_k):
+        raise AssertionError("aucune lecture ni écriture attendue")
+
+    monkeypatch.setattr(cotes_instantanees, "prendre_instantanes", interdit)
+    attentes = []
+    avant = migration.compter_lignes(base_pas_a_jour.engine)
+
+    cotes_instantanees.boucle(base_pas_a_jour, passages=2, horloge=lambda: datetime(2026, 11, 14, 12, 0),
+                              attendre=attentes.append)
+
+    assert len(attentes) == 2
+    assert migration.compter_lignes(base_pas_a_jour.engine) == avant
+    assert sum(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records) == 2
+
+
+def test_boucle_des_pronostics_n_ecrit_rien_et_reessaie(base_pas_a_jour, caplog):
+    from app.jobs import pronostics_ml
+
+    def interdit(*_a, **_k):
+        raise AssertionError("aucune passe attendue")
+
+    attentes = []
+    pronostics_ml.boucle(base_pas_a_jour, None, passages=3, horloge=lambda: datetime(2026, 11, 14, 7, 0),
+                         attendre=attentes.append, construire=interdit, bilan=interdit)
+
+    assert len(attentes) == 3
+    assert sum(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records) == 3
+
+
+def test_attente_jusqu_a_la_migration(base_pas_a_jour, caplog):
+    url = base_pas_a_jour.engine.url.render_as_string(hide_password=False)
+    attentes = []
+
+    def attendre(delai):
+        attentes.append(delai)
+        # L'api a démarré entre-temps : estampille puis head.
+        command.stamp(migration.config_alembic(url), migration.REVISION_BASELINE)
+
+    migration.attendre_base_a_jour(base_pas_a_jour, attendre=attendre, delai=5)
+
+    assert attentes == [5]
+    assert base_pas_a_jour.revision_a_jour()
+
+
+class FinDeTest(Exception):
+    pass
+
+
+def test_scheduler_n_ecrit_rien_tant_que_la_base_n_est_pas_a_jour(base_pas_a_jour, monkeypatch, caplog):
+    from app.jobs import scheduler
+
+    for nom in ("run", "rafraichir_terrains_du_jour", "predire_courses_a_venir"):
+        monkeypatch.setattr(scheduler, nom, _interdit)
+    monkeypatch.setattr(scheduler, "Repository", lambda: base_pas_a_jour)
+    attentes = []
+
+    def attendre(delai):
+        attentes.append(delai)
+        if len(attentes) >= 3:
+            raise FinDeTest
+    avant = migration.compter_lignes(base_pas_a_jour.engine)
+
+    with pytest.raises(FinDeTest):
+        scheduler.main(attendre=attendre)
+
+    assert len(attentes) == 3
+    assert migration.compter_lignes(base_pas_a_jour.engine) == avant
+    assert sum(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records) == 3
+
+
+def test_rebuild_attend_au_lieu_de_sortir_en_erreur(base_pas_a_jour, monkeypatch):
+    from app.jobs import rebuild_historique
+
+    ordre = []
+    monkeypatch.setattr(rebuild_historique, "Repository", lambda: base_pas_a_jour)
+    monkeypatch.setattr(rebuild_historique, "attendre_base_a_jour", lambda repository: ordre.append("attente"))
+    monkeypatch.setattr(rebuild_historique, "rebuild_plage",
+                        lambda *a, **k: ordre.append("rebuild") or rebuild_historique.Bilan())
+    monkeypatch.setattr(rebuild_historique, "parse_args", lambda argv: type(
+        "A", (), {"date_debut": date(2026, 1, 1), "date_fin": date(2026, 1, 1), "sans_rejeu": True})())
+
+    assert rebuild_historique.main([]) == 0
+    assert ordre == ["attente", "rebuild"]
+
+
+def _job_build_features(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(module, "construire", _interdit)
+    return lambda: module.main(["--date-debut", "2026-01-01", "--date-fin", "2026-01-02",
+                                "--sortie", str(tmp_path / "f.csv.gz")])
+
+
+def _job_purge(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(module, "purger", _interdit)
+    monkeypatch.setattr(sys, "argv", ["purge_open_pmu", "--executer"])
+    return module.main
+
+
+def _job_bilan(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(module, "calculer", _interdit)
+    return lambda: module.main(["--fin", "2026-11-15", "--jours", "1", "--sortie", str(tmp_path)])
+
+
+def _job_ingest(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(module, "run", _interdit)
+    monkeypatch.setattr(sys, "argv", ["ingest_daily", "--date", "2026-11-14"])
+    return module.main
+
+
+def _job_predict(module, monkeypatch, tmp_path):
+    monkeypatch.setattr(module, "predire_courses_a_venir", _interdit)
+    monkeypatch.setattr(sys, "argv", ["predict"])
+    return module.main
+
+
+def _interdit(*_a, **_k):
+    raise AssertionError("aucun travail attendu sur une base pas à jour")
+
+
+@pytest.mark.parametrize("nom, preparer", [
+    ("build_features", _job_build_features),
+    ("purge_open_pmu", _job_purge),
+    ("bilan_pronostics", _job_bilan),
+    ("ingest_daily", _job_ingest),
+    ("predict", _job_predict),
+])
+def test_job_ponctuel_sort_en_erreur_sans_rien_ecrire(nom, preparer, base_pas_a_jour, monkeypatch, tmp_path, caplog):
+    module = importlib.import_module(f"app.jobs.{nom}")
+    monkeypatch.setattr(module, "Repository", lambda: base_pas_a_jour)
+    lancer = preparer(module, monkeypatch, tmp_path)
+    avant = migration.compter_lignes(base_pas_a_jour.engine)
+
+    with pytest.raises(SystemExit) as sortie:
+        lancer()
+
+    assert sortie.value.code not in (0, None)
+    assert migration.compter_lignes(base_pas_a_jour.engine) == avant
+    assert any(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records)
+    assert not list(tmp_path.glob("*.csv.gz")) and not list(tmp_path.glob("bilan_*.md"))
+
+
+# -- Schéma : modèles, migrations et ancienne mise au format concordent -------
+
+def test_modeles_et_migrations_concordent(tmp_path):
+    """Un changement de models.py sans révision Alembic fait échouer ce test."""
+    engine = create_engine(_url(tmp_path / "head.db"))
+    command.upgrade(migration.config_alembic(_url(tmp_path / "head.db")), "head")
+    with engine.connect() as connexion:
+        differences = compare_metadata(MigrationContext.configure(connexion), Base.metadata)
+    engine.dispose()
+    assert differences == []
+
+
+def _where(index) -> str:
+    clause = (index.get("dialect_options") or {}).get("sqlite_where")
+    return "" if clause is None else " ".join(str(clause).split())
+
+
+def _schema(engine):
+    """Tables, colonnes (type, nullabilité, défaut), index (y compris
+    uniques), contraintes d'unicité, clés étrangères et CHECK, par nom."""
+    inspecteur = inspect(engine)
+    schema = {}
+    for table in sorted(set(inspecteur.get_table_names()) - {migration.TABLE_VERSION}):
+        schema[table] = {
+            "colonnes": {
+                c["name"]: (str(c["type"]), c["nullable"], (c["default"] or "").strip("'\"() ") or None)
+                for c in inspecteur.get_columns(table)
+            },
+            "cle_primaire": tuple(inspecteur.get_pk_constraint(table)["constrained_columns"]),
+            "index": {
+                i["name"]: (tuple(i["column_names"]), bool(i["unique"]),
+                            _where(i))
+                for i in inspecteur.get_indexes(table)
+            },
+            "uniques": {tuple(u["column_names"]): u["name"] for u in inspecteur.get_unique_constraints(table)},
+            "cles_etrangeres": sorted(
+                (tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]))
+                for f in inspecteur.get_foreign_keys(table)
+            ),
+            "checks": sorted(" ".join(c["sqltext"].split()) for c in inspecteur.get_check_constraints(table)),
+        }
+    return schema
+
+
+# Différences de pure représentation sur SQLite, tolérées une à une :
+# 1. _migrate() crée l'index unique uq_perf_hist_cheval_date_hippo même là où
+#    create_all a déjà posé la contrainte UNIQUE du même nom et des mêmes
+#    colonnes (les anciennes bases n'ont que l'index) ; head n'a que la contrainte.
+INDEX_TOLERES = {("performances_historiques", "uq_perf_hist_cheval_date_hippo"):
+                 (("cheval_id", "date_course", "hippodrome"), True, "")}
+# 2. Une base d'avant Alembic reçoit la contrainte CHECK du statut par
+#    ALTER TABLE ADD COLUMN : placée sur la colonne, sans nom, mais même
+#    expression que la contrainte de table ck_prediction_runs_statut.
+# 3. Les colonnes ajoutées par ALTER TABLE le sont en fin de table : l'ordre
+#    des colonnes n'est pas comparé (dictionnaire par nom).
+
+
+def _sans_tolerances(schema):
+    for (table, nom), definition in INDEX_TOLERES.items():
+        assert schema[table]["index"].pop(nom, definition) == definition
+    return schema
+
+
+def test_ancienne_mise_au_format_egale_head_base_neuve(tmp_path):
+    ancienne = Repository(_url(tmp_path / "ancienne.db"), creer_schema=True)
+    head = repository_migre(tmp_path / "head.db")
+
+    assert _sans_tolerances(_schema(ancienne.engine)) == _schema(head.engine)
+    ancienne.engine.dispose()
+    head.engine.dispose()
+
+
+def test_ancienne_mise_au_format_egale_head_base_d_avant_les_ajouts(tmp_path):
+    chemin = tmp_path / "ancienne.db"
+    _base_ancien_format(chemin)
+    # Avant la story 11.1 (tel qu'en production) : prediction_runs sans ses
+    # colonnes de publication, ancien index unique par (course, horizon).
+    engine = create_engine(_url(chemin))
+    with engine.begin() as conn:
+        # DDL de production (create_all d'alors, colonnes ajoutées par ALTER).
+        conn.execute(text("""CREATE TABLE prediction_runs_ancienne (
+            id INTEGER NOT NULL, course_id INTEGER NOT NULL, cree_le DATETIME NOT NULL,
+            variante VARCHAR(16) NOT NULL, degradee BOOLEAN NOT NULL, manques TEXT NOT NULL,
+            installation_id VARCHAR(64), donnees_modifiees BOOLEAN, reglages_par_defaut BOOLEAN,
+            terrain_modifie BOOLEAN, parametres TEXT, combinaisons TEXT, horizon VARCHAR(8),
+            PRIMARY KEY (id), FOREIGN KEY(course_id) REFERENCES courses (id))"""))
+        conn.execute(text(
+            "INSERT INTO prediction_runs_ancienne (id, course_id, cree_le, variante, degradee, manques) "
+            "SELECT id, course_id, cree_le, variante, degradee, manques FROM prediction_runs"
+        ))
+        conn.execute(text("DROP TABLE prediction_runs"))
+        conn.execute(text("ALTER TABLE prediction_runs_ancienne RENAME TO prediction_runs"))
+        conn.execute(text("CREATE INDEX ix_prediction_runs_course_id ON prediction_runs (course_id)"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX uq_prediction_runs_ml_horizon ON prediction_runs (course_id, horizon) "
+            "WHERE variante = 'ml'"
+        ))
+    engine.dispose()
+    ancienne = Repository(_url(chemin), creer_schema=True)
+    head = repository_migre(tmp_path / "head.db")
+    with ancienne.engine.connect() as conn:
+        ddl = conn.execute(text("SELECT sql FROM sqlite_master WHERE name = 'prediction_runs'")).scalar()
+    assert "ck_prediction_runs_statut" not in ddl and "CHECK (statut IN" in ddl  # tolérance 2 en jeu
+
+    assert _sans_tolerances(_schema(ancienne.engine)) == _schema(head.engine)
+    ancienne.engine.dispose()
+    head.engine.dispose()
+
+
+# -- Sites d'appel de Repository() --------------------------------------------
+
+# Chaque Repository() de l'application, par fichier. Un nouveau site doit
+# être ajouté ici sciemment : un service qui écrit doit d'abord vérifier
+# que la base est à head (app/data/migration.py).
+SITES_REPOSITORY = {
+    "app/api/routes_analyse.py": 1,
+    "app/api/routes_chevaux.py": 1,
+    "app/api/routes_courses.py": 1,
+    "app/api/routes_dashboard.py": 1,
+    "app/api/routes_pronostics.py": 1,
+    "app/jobs/scheduler.py": 1,
+    "app/jobs/cotes_instantanees.py": 1,
+    "app/jobs/pronostics_ml.py": 1,
+    "app/jobs/rebuild_historique.py": 1,
+    "app/jobs/build_features.py": 1,
+    "app/jobs/purge_open_pmu.py": 1,
+    "app/jobs/bilan_pronostics.py": 1,
+    "app/jobs/ingest_daily.py": 1,
+    "app/jobs/predict.py": 1,
+    "scripts/demarrer_api.py": 1,
+}
+
+
+def test_sites_d_appel_de_repository_enumeres():
+    trouves = {}
+    for dossier in ("app", "scripts"):
+        for fichier in sorted((BACKEND / dossier).rglob("*.py")):
+            arbre = ast.parse(fichier.read_text(encoding="utf-8"))
+            n = sum(
+                1 for noeud in ast.walk(arbre)
+                if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name) and noeud.func.id == "Repository"
+            )
+            if n:
+                trouves[fichier.relative_to(BACKEND).as_posix()] = n
+    assert trouves == SITES_REPOSITORY
+
+
+def test_l_image_contient_alembic_et_le_script_de_demarrage():
+    dockerfile = (BACKEND / "Dockerfile").read_text(encoding="utf-8")
+    for ligne in ("COPY alembic.ini .", "COPY alembic ./alembic", "COPY scripts ./scripts"):
+        assert ligne in dockerfile
+    assert 'CMD ["python", "scripts/demarrer_api.py"]' in dockerfile
+    assert demarrer_api.COMMANDE_UVICORN == ["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

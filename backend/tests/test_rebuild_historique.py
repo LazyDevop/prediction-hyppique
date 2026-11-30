@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import Session
 
+from conftest import repository_migre
 from app.data.models import Course, Participation, PerformanceHistorique
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
 from app.data.repository import Repository
@@ -40,7 +41,7 @@ def repo():
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     yield repository
     _cleanup()
     atexit.unregister(_cleanup)

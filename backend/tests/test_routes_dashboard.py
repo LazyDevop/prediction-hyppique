@@ -6,9 +6,9 @@ from datetime import date, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import repository_migre
 from app.api import routes_dashboard
 from app.data.pmu_client import CourseInfo, PartantInfo
-from app.data.repository import Repository
 from app.engine.scoring import HorseAnalysis
 from app.main import app
 
@@ -27,7 +27,7 @@ def repo(monkeypatch):
             pass
 
     atexit.register(_cleanup)
-    repository = Repository(database_url=f"sqlite:///{path}")
+    repository = repository_migre(path)
     monkeypatch.setattr(routes_dashboard, "repository", repository)
     yield repository
     repository.engine.dispose()
