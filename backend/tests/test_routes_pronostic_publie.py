@@ -66,14 +66,14 @@ def creer_course(repo):
     return course.id
 
 
-def publier(repo, course_id, horizon, cree_le, probas, manques=()):
+def publier(repo, course_id, horizon, cree_le, probas, manques=(), version="v1"):
     return repo.enregistrer_pronostic_ml(
         course_id, horizon, cree_le,
         [
             {"num_pmu": num, "probabilite": p, "probabilite_fondamentale": p / 2, "cote": 4.5}
             for num, p in probas.items()
         ],
-        list(manques), {},
+        list(manques), {}, modele_version=version, donnees_le=cree_le,
     )
 
 
@@ -226,3 +226,38 @@ def test_horizon_inconnu_journalise_et_ignore(repo, caplog):
 
     assert reponse.status_code == 404
     assert "horizon inconnu" in caplog.text
+
+
+def test_plus_recent_indisponible_sert_le_dernier_publie(repo):
+    course_id = creer_course(repo)
+    publier(repo, course_id, "h60", datetime(2026, 11, 29, 13, 0), {1: 0.6, 2: 0.3, 3: 0.1})
+    repo.enregistrer_pronostic_indisponible(
+        course_id, "h30", datetime(2026, 11, 29, 13, 30), "v1", "partants_manquants")
+
+    reponse = client.get(f"/courses/{course_id}/pronostic-publie")
+
+    assert reponse.status_code == 200
+    assert reponse.json()["horizon"] == "h60"
+    assert [c["num_pmu"] for c in reponse.json()["chevaux"]] == [1, 2, 3]
+
+
+def test_seulement_indisponible_404(repo):
+    course_id = creer_course(repo)
+    repo.enregistrer_pronostic_indisponible(
+        course_id, "matin", datetime(2026, 11, 29, 7, 0), "v1", "partants_manquants")
+
+    reponse = client.get(f"/courses/{course_id}/pronostic-publie")
+
+    assert reponse.status_code == 404
+    assert reponse.json()["detail"] == "Aucun pronostic publié"
+
+
+def test_nouvelle_version_du_meme_horizon_servie(repo):
+    course_id = creer_course(repo)
+    publier(repo, course_id, "h30", datetime(2026, 11, 29, 13, 30), {1: 0.6, 2: 0.3, 3: 0.1}, version="v1")
+    publier(repo, course_id, "h30", datetime(2026, 11, 29, 13, 35), {1: 0.1, 2: 0.3, 3: 0.6}, version="v2")
+
+    corps = client.get(f"/courses/{course_id}/pronostic-publie").json()
+
+    assert corps["horizon"] == "h30"
+    assert corps["chevaux"][0]["num_pmu"] == 3

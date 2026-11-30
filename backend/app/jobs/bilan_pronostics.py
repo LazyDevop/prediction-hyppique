@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
-from app.data.repository import Repository
+from app.data.repository import STATUT_PUBLIE, Repository
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ DESACCORD_HORIZON = "h10"
 DOSSIER_BILANS = os.environ.get("BILAN_DOSSIER", "/app/data/bilans")
 TIRAGES_BOOTSTRAP = 2000
 ATTENTE_ARRIVEES_HEURES = 4
+# Pronostics ML publiés seulement : une ligne `indisponible` n'a ni cheval
+# ni probabilité.
+_ML_PUBLIE = f"pr.variante = 'ml' AND pr.statut = '{STATUT_PUBLIE}'"
 
 
 @dataclass
@@ -85,7 +88,7 @@ def calculer(repository: Repository, debut: date, fin: date) -> Bilan:
     with repository.engine.connect() as conn:
         courses = conn.execute(text(
             "SELECT DISTINCT c.id, c.date, c.numero_reunion, c.numero_course FROM courses c "
-            "JOIN prediction_runs pr ON pr.course_id = c.id AND pr.variante = 'ml' "
+            f"JOIN prediction_runs pr ON pr.course_id = c.id AND {_ML_PUBLIE} "
             "WHERE c.date >= :debut AND c.date <= :fin ORDER BY c.date, c.heure_depart"
         ), {"debut": debut.isoformat(), "fin": fin.isoformat()}).fetchall()
         for course_id, jour, reunion, numero in courses:
@@ -103,9 +106,15 @@ def calculer(repository: Repository, debut: date, fin: date) -> Bilan:
                 if cote is not None and math.isfinite(cote) and cote > 1:
                     marches.setdefault(cible, {})[num] = 1.0 / cote
             libelle = f"{str(jour)[:10]} R{reunion}C{numero}"
+            # Un seul pronostic par horizon : le plus récent publié (une
+            # nouvelle version du modèle ajoute une ligne à côté de l'ancienne).
+            derniers: Dict[str, int] = {}
             for run_id, horizon in conn.execute(text(
-                "SELECT id, horizon FROM prediction_runs WHERE course_id = :c AND variante = 'ml'"
+                f"SELECT id, horizon FROM prediction_runs pr WHERE course_id = :c AND {_ML_PUBLIE} "
+                "ORDER BY cree_le, id"
             ), {"c": course_id}).fetchall():
+                derniers[horizon] = run_id
+            for horizon, run_id in derniers.items():
                 if horizon not in cibles:
                     continue
                 marche = marches.get(cibles[horizon])
@@ -218,7 +227,7 @@ def rapport(sections: List[Tuple[str, Bilan]], details: Optional[Bilan] = None) 
 def premier_jour(repository: Repository) -> Optional[date]:
     with repository.engine.connect() as conn:
         valeur = conn.execute(text(
-            "SELECT MIN(c.date) FROM courses c JOIN prediction_runs pr ON pr.course_id = c.id AND pr.variante = 'ml'"
+            f"SELECT MIN(c.date) FROM courses c JOIN prediction_runs pr ON pr.course_id = c.id AND {_ML_PUBLIE}"
         )).scalar()
     return date.fromisoformat(str(valeur)[:10]) if valeur else None
 
@@ -241,7 +250,7 @@ def arrivees_manquantes(repository: Repository, jour: date) -> int:
     with repository.engine.connect() as conn:
         return conn.execute(text(
             "SELECT COUNT(DISTINCT c.id) FROM courses c "
-            "JOIN prediction_runs pr ON pr.course_id = c.id AND pr.variante = 'ml' "
+            f"JOIN prediction_runs pr ON pr.course_id = c.id AND {_ML_PUBLIE} "
             "WHERE c.date = :jour AND NOT EXISTS ("
             "SELECT 1 FROM participations p WHERE p.course_id = c.id AND p.rang_arrivee IS NOT NULL)"
         ), {"jour": jour.isoformat()}).scalar() or 0

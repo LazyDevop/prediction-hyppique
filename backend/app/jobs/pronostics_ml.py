@@ -4,7 +4,8 @@ combine le modèle fondamental aux cotes de l'instantané de cette cible
 (spec-predictions-horizon.md).
 
 - Matin : à la première passe à partir de PRONOSTICS_HEURE (7 h par défaut,
-  horloge du conteneur, après l'ingestion de 6 h), l'état point-in-time est
+  heure de Europe/Paris, changements d'heure compris ; l'horloge naïve du
+  conteneur est lue dans FUSEAU_HORLOGE), l'état point-in-time est
   reconstruit en mémoire depuis les courses finalisées strictement
   antérieures au jour ; chaque course du jour pas encore partie reçoit un
   pronostic `matin`. Les courses du jour ne mettent jamais l'état à jour.
@@ -15,8 +16,12 @@ combine le modèle fondamental aux cotes de l'instantané de cette cible
   p_marché = 1/cote_direct normalisé. Une cote manquante ou invalide (non
   finie ou ≤ 1) : p_fond publié seul, manques=["cotes_incompletes"].
 - Un pronostic n'est jamais réécrit ni publié à partir de `heure_depart`.
+  Chaque ligne porte la version du modèle (`modele_version`) : un recalcul
+  corrigé est une nouvelle version, publiée à côté de la première.
   Un horizon sans instantané est journalisé comme manqué, jamais simulé ;
   un instantané déjà dépassé par un plus récent n'est pas publié.
+- Une course sans partant restant reçoit une ligne `indisponible` (code de
+  raison déclaré, aucun cheval), jamais retentée pour la même version.
 - Une erreur sur une course n'arrête ni la passe ni la boucle : la course
   est retentée à la passe suivante.
 
@@ -35,10 +40,11 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as heure_du_jour, timedelta, tzinfo
 from typing import Callable, Dict, List, Optional, Set, Tuple
+from zoneinfo import ZoneInfo
 
-from app.data.repository import Repository
+from app.data.repository import RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
 from app.jobs.build_features import lire_courses_du_jour, lire_jours
 from app.jobs.cotes_instantanees import tolerance
@@ -54,6 +60,12 @@ DOSSIER_COMBINE = os.environ.get("PRONOSTICS_MODELE_COMBINE", "/app/modele/combi
 POLL_DEFAUT_SECONDS = 30.0
 HEURE_DEFAUT = 7
 TOLERANCE_VERIFICATION = 1e-6
+PARIS = ZoneInfo("Europe/Paris")
+# Fuseau de l'horloge naïve (datetime.now, heure_depart) ; None : celui du
+# système (UTC dans le conteneur). Les tests l'injectent.
+FUSEAU_HORLOGE: Optional[tzinfo] = None
+# Codes de raison d'un pronostic indisponible.
+RAISON_SANS_PARTANT = RAISON_PARTANTS_MANQUANTS
 
 
 def _env_nombre(nom: str, defaut: float, borne_min: float, borne_max: float) -> float:
@@ -107,8 +119,8 @@ class Bilan:
     publies: int = 0       # pronostics enregistrés
     manques: int = 0       # horizons sans instantané publiable
     erreurs: int = 0       # courses en échec (retentées à la passe suivante)
-    deja_publies: int = 0  # écriture refusée : horizon déjà publié (index unique)
-    sans_partant: int = 0  # pronostics impossibles : aucun partant restant (signalés une fois)
+    deja_publies: int = 0  # écriture refusée : horizon déjà écrit pour cette version (index unique)
+    sans_partant: int = 0  # pronostics impossibles : aucun partant restant (ligne indisponible)
 
 
 def construire_etat(repository: Repository, jour: date) -> Etat:
@@ -123,10 +135,27 @@ def construire_etat(repository: Repository, jour: date) -> Etat:
     return Etat(jour=jour, constructeur=constructeur)
 
 
+def heure_paris(maintenant: datetime) -> datetime:
+    """`maintenant` à Paris ; naïf, il est lu dans FUSEAU_HORLOGE."""
+    if maintenant.tzinfo is None:
+        maintenant = (maintenant.replace(tzinfo=FUSEAU_HORLOGE) if FUSEAU_HORLOGE is not None
+                      else maintenant.astimezone())
+    return maintenant.astimezone(PARIS)
+
+
 def jour_programme(maintenant: datetime, heure: int) -> date:
-    """Programme à pronostiquer : celui du jour à partir de `heure`, celui de
-    la veille avant (courses juste après minuit)."""
-    return maintenant.date() if maintenant.hour >= heure else maintenant.date() - timedelta(days=1)
+    """Programme à pronostiquer : celui du jour de Paris à partir de `heure`
+    (heure de Paris), celui de la veille avant (courses juste après minuit)."""
+    paris = heure_paris(maintenant)
+    return paris.date() if paris.hour >= heure else paris.date() - timedelta(days=1)
+
+
+def donnees_du_matin(etat: "Etat") -> Optional[datetime]:
+    """Données d'un pronostic du matin : historique complet jusqu'au dernier
+    jour de l'état, soit 0 h UTC (naïf) du lendemain."""
+    if etat.dernier_jour is None:
+        return None
+    return datetime.combine(etat.dernier_jour + timedelta(days=1), heure_du_jour())
 
 
 def _cote_stockee(cote) -> Optional[float]:
@@ -174,6 +203,15 @@ def _signaler_sans_partant(bilan: Bilan, etat: Etat, course: CourseRecord, horiz
     logger.warning("Pronostic %s de la course %s impossible : aucun partant restant", horizon, course.course_id)
 
 
+def _signaler_non_calculable(etat: Etat, course: CourseRecord, horizon: str) -> None:
+    cle = (course.course_id, f"{horizon}:non_calculable")
+    if cle in etat.manques_signales:
+        return
+    etat.manques_signales.add(cle)
+    logger.warning("Pronostic %s de la course %s pas encore calculable (%d participation(s)) : retenté",
+                   horizon, course.course_id, len(course.partants))
+
+
 def _signaler_manque(bilan: Bilan, etat: Etat, course: CourseRecord, horizon: str, motif: str) -> None:
     cle = (course.course_id, horizon)
     if cle in etat.manques_signales:
@@ -185,10 +223,12 @@ def _signaler_manque(bilan: Bilan, etat: Etat, course: CourseRecord, horizon: st
 
 def _a_publier(
     repository: Repository, etat: Etat, bilan: Bilan, course: CourseRecord, depart: datetime, maintenant: datetime,
+    modele_version: str,
 ) -> List[Tuple[str, Optional[Dict[int, Tuple[Optional[str], Optional[float], datetime]]]]]:
-    """Horizons à publier pour une course : le matin s'il manque, puis
-    l'instantané le plus récent s'il n'est pas encore publié."""
-    publies = repository.horizons_publies(course.course_id)
+    """Horizons à publier pour une course et cette version du modèle : le
+    matin s'il manque, puis l'instantané le plus récent s'il n'est pas
+    encore publié."""
+    publies = repository.horizons_publies(course.course_id, modele_version)
     a_faire: List[Tuple[str, Optional[Dict[int, Tuple[Optional[str], Optional[float], datetime]]]]] = []
     if MATIN not in publies:
         a_faire.append((MATIN, None))
@@ -220,36 +260,64 @@ def passage(
     horloge = horloge or (lambda: maintenant)
     bilan = Bilan()
     parametres_base = dict(modele.parametres(), etat_jusqu_au=etat.dernier_jour.isoformat() if etat.dernier_jour else None)
+    # Même version pour toutes les lignes d'un chargement du modèle ; jamais
+    # de publication sous une version inconnue.
+    modele_version = version_modele(parametres_base)
+    if modele_version is None:
+        logger.error("Modèle ML sans version (sha256 du modèle, des paramètres ou du rapport absent) : "
+                     "passe ignorée, aucun pronostic écrit")
+        return bilan
     for course, depart in lire_courses_du_jour(repository, etat.jour):
         if maintenant >= depart:
             continue
         try:
-            for horizon, instantane in _a_publier(repository, etat, bilan, course, depart, maintenant):
+            for horizon, instantane in _a_publier(
+                repository, etat, bilan, course, depart, maintenant, modele_version,
+            ):
                 effectifs = course.partants_effectifs()
                 cotes = None
                 parametres = dict(parametres_base, horizon=horizon)
+                donnees_le = donnees_du_matin(etat)
                 if instantane is not None:
                     non_partants = sorted(num for num, (statut, _, _) in instantane.items() if statut == "NON_PARTANT")
                     effectifs = [p for p in effectifs if p.num_pmu not in non_partants]
                     cotes = {num: cote for num, (_, cote, _) in instantane.items()}
                     utilises = [instantane[p.num_pmu][2] for p in effectifs if p.num_pmu in instantane]
-                    parametres["instantane_pris_le"] = max(utilises).isoformat() if utilises else None
+                    donnees_le = max(utilises) if utilises else None
+                    parametres["instantane_pris_le"] = donnees_le.isoformat() if donnees_le else None
                     parametres["non_partants"] = non_partants
                 resultat = calculer(modele, etat, course, effectifs, cotes)
-                if resultat is None:
-                    _signaler_sans_partant(bilan, etat, course, horizon)
-                    continue
-                chevaux, manques = resultat
                 cree_le = horloge()
                 if cree_le >= depart:
                     logger.warning("Pronostic %s de la course %s non publié : départ atteint", horizon, course.course_id)
                     break
+                if resultat is None:
+                    if not course.partants or effectifs:
+                        # Partants pas encore ingérés (ou aucune ligne de
+                        # features) : transitoire, rien n'est écrit, la
+                        # course est retentée à la passe suivante.
+                        _signaler_non_calculable(etat, course, horizon)
+                        continue
+                    run_id = repository.enregistrer_pronostic_indisponible(
+                        course.course_id, horizon, cree_le, modele_version, RAISON_SANS_PARTANT,
+                        donnees_le=donnees_le, parametres=parametres,
+                    )
+                    if run_id is None:
+                        bilan.deja_publies += 1
+                        logger.info("Pronostic %s de la course %s déjà écrit (version %s)",
+                                    horizon, course.course_id, modele_version)
+                    else:
+                        _signaler_sans_partant(bilan, etat, course, horizon)
+                    continue
+                chevaux, manques = resultat
                 run_id = repository.enregistrer_pronostic_ml(
                     course.course_id, horizon, cree_le, chevaux, manques, parametres,
+                    modele_version=modele_version, donnees_le=donnees_le, en_evaluation=True,
                 )
                 if run_id is None:
                     bilan.deja_publies += 1
-                    logger.info("Pronostic %s de la course %s déjà publié", horizon, course.course_id)
+                    logger.info("Pronostic %s de la course %s déjà publié (version %s)",
+                                horizon, course.course_id, modele_version)
                     continue
                 bilan.publies += 1
                 if manques:
@@ -377,7 +445,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ok = (bilan["compares"] > 0 and bilan["manquants"] == 0 and bilan["en_plus"] == 0
               and bilan["ecart_max"] < TOLERANCE_VERIFICATION)
         return 0 if ok else 1
-    logger.info("Pronostics ML démarrés : matin à partir de %d h, passe toutes les %ss", HEURE, POLL_SECONDS)
+    logger.info("Pronostics ML démarrés : matin à partir de %d h (Europe/Paris), passe toutes les %ss",
+                HEURE, POLL_SECONDS)
     logger.info("Bilan quotidien des pronostics à partir de %d h dans %s", BILAN_HEURE, bilan_pronostics.DOSSIER_BILANS)
     boucle(repository, modele, bilan=lambda repo, maintenant: bilan_pronostics.ecrire_si_du(repo, maintenant, BILAN_HEURE))
     return 0

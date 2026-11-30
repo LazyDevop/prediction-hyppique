@@ -6,18 +6,23 @@ entraîné dans une fixture ; l'horloge est simulée."""
 
 import csv
 import gzip
+import inspect as inspect_python
 import json
 import math
 import random
-from datetime import date, datetime, timedelta
+import re
+import time
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.data.models import Cheval, CoteInstantanee, Course, Participation, PredictionRun
-from app.data.repository import Repository
+from app.data.repository import Repository, version_modele
 from app.jobs import build_features, pronostics_ml
 from app.model import inference
 from app.model.inference import MODALITE_ABSENTE, ErreurModele, charger, combiner
@@ -75,6 +80,29 @@ def dossiers(tmp_path_factory):
 @pytest.fixture(scope="module")
 def modele(dossiers):
     return charger(*dossiers)
+
+
+@pytest.fixture(autouse=True)
+def horloge_a_paris(monkeypatch):
+    """Les heures naïves des tests sont celles de Paris, quel que soit le
+    fuseau de la machine."""
+    monkeypatch.setattr(pronostics_ml, "FUSEAU_HORLOGE", ZoneInfo("Europe/Paris"))
+
+
+class ModeleUniforme:
+    """Modèle factice sans catboost : probabilités fondamentales uniformes
+    par course, mêmes alpha et beta que la fixture."""
+    alpha, beta = ALPHA, BETA
+
+    def __init__(self, sha="a"):
+        self.sha = sha
+
+    def parametres(self):
+        return {"modele_sha256": self.sha * 64, "params_sha256": "c" * 64, "rapport_sha256": "b" * 64,
+                "alpha": ALPHA, "beta": BETA, "temperature": 1.0}
+
+    def probas_fondamentales(self, lignes):
+        return np.full(len(lignes), 1.0 / len(lignes))
 
 
 # --- base ----------------------------------------------------------------------
@@ -147,7 +175,10 @@ def runs(repo, course_id=None):
             resultat.append({
                 "course_id": run.course_id, "horizon": run.horizon, "cree_le": run.cree_le,
                 "manques": json.loads(run.manques), "degradee": run.degradee,
-                "parametres": json.loads(run.parametres),
+                "parametres": json.loads(run.parametres) if run.parametres else None,
+                "modele_version": run.modele_version, "donnees_le": run.donnees_le,
+                "en_evaluation": run.en_evaluation, "statut": run.statut,
+                "raison_indisponible": run.raison_indisponible,
                 "chevaux": {c.num_pmu: (c.probabilite, c.probabilite_fondamentale, c.cote) for c in run.chevaux},
             })
         return resultat
@@ -180,6 +211,8 @@ def test_matin_un_pronostic_par_course(repo, modele, etat):
             modele.parametres(), etat_jusqu_au=VEILLE.isoformat(), horizon="matin",
         )
         assert run["cree_le"] == MATIN_7H
+        assert run["modele_version"] == version_modele(modele.parametres()) and run["statut"] == "publie"
+        assert run["en_evaluation"] is True and run["donnees_le"] == datetime(2026, 11, 14, 0, 0)
 
 
 def test_horizon_combine_les_cotes(repo, modele, etat):
@@ -308,6 +341,26 @@ def test_courses_du_jour_ne_nourrissent_pas_l_etat(repo):
 def test_jour_programme():
     assert pronostics_ml.jour_programme(datetime(2026, 11, 14, 6, 59), 7) == VEILLE
     assert pronostics_ml.jour_programme(datetime(2026, 11, 14, 7, 0), 7) == JOUR
+
+
+@pytest.mark.parametrize("utc, attendu", [
+    # Hiver : 7 h à Paris = 6 h UTC (horloge du conteneur).
+    (datetime(2026, 11, 14, 5, 59), VEILLE),
+    (datetime(2026, 11, 14, 6, 0), JOUR),
+    # Passage à l'heure d'été (29 mars 2026) : 7 h à Paris = 5 h UTC.
+    (datetime(2026, 3, 29, 4, 59), date(2026, 3, 28)),
+    (datetime(2026, 3, 29, 5, 0), date(2026, 3, 29)),
+    # Retour à l'heure d'hiver (25 octobre 2026) : 7 h à Paris = 6 h UTC.
+    (datetime(2026, 10, 25, 5, 59), date(2026, 10, 24)),
+    (datetime(2026, 10, 25, 6, 0), date(2026, 10, 25)),
+    # Après minuit à Paris, encore la veille en UTC : programme de la veille de Paris.
+    (datetime(2026, 3, 28, 23, 30), date(2026, 3, 28)),
+])
+def test_jour_programme_heure_de_paris_changements_d_heure(monkeypatch, utc, attendu):
+    monkeypatch.setattr(pronostics_ml, "FUSEAU_HORLOGE", timezone.utc)
+    assert pronostics_ml.jour_programme(utc, 7) == attendu
+    # Une heure avec fuseau est convertie de même.
+    assert pronostics_ml.jour_programme(utc.replace(tzinfo=timezone.utc), 7) == attendu
 
 
 class ModeleFactice:
@@ -588,7 +641,7 @@ def test_migration_ajoute_les_colonnes(tmp_path):
     url = f"sqlite:///{tmp_path / 'ancienne.db'}"
     repository = Repository(database_url=url)
     with repository.engine.begin() as conn:
-        conn.execute(text("DROP INDEX uq_prediction_runs_ml_horizon"))
+        conn.execute(text("DROP INDEX uq_prediction_runs_ml_version"))
         conn.execute(text("ALTER TABLE prediction_runs DROP COLUMN horizon"))
         conn.execute(text("ALTER TABLE prediction_chevaux DROP COLUMN probabilite_fondamentale"))
     repository.engine.dispose()
@@ -596,7 +649,7 @@ def test_migration_ajoute_les_colonnes(tmp_path):
     assert "horizon" in {c["name"] for c in inspect(repository.engine).get_columns("prediction_runs")}
     assert "probabilite_fondamentale" in {
         c["name"] for c in inspect(repository.engine).get_columns("prediction_chevaux")}
-    assert "uq_prediction_runs_ml_horizon" in {i["name"] for i in inspect(repository.engine).get_indexes("prediction_runs")}
+    assert "uq_prediction_runs_ml_version" in {i["name"] for i in inspect(repository.engine).get_indexes("prediction_runs")}
     repository.engine.dispose()
 
 
@@ -608,12 +661,17 @@ def _course_seule(repo):
         return c.id
 
 
+def _publier(repo, cid, horizon, version="v1", chevaux=None, cree_le=MATIN_7H):
+    chevaux = chevaux or [{"num_pmu": 1, "probabilite": 1.0, "probabilite_fondamentale": 1.0, "cote": None}]
+    return repo.enregistrer_pronostic_ml(cid, horizon, cree_le, chevaux, [], {}, modele_version=version,
+                                         donnees_le=None)
+
+
 def test_un_seul_pronostic_ml_par_course_et_horizon(repo):
     cid = _course_seule(repo)
-    chevaux = [{"num_pmu": 1, "probabilite": 1.0, "probabilite_fondamentale": 1.0, "cote": None}]
-    assert repo.enregistrer_pronostic_ml(cid, "h30", MATIN_7H, chevaux, [], {}) is not None
-    assert repo.enregistrer_pronostic_ml(cid, "h30", MATIN_7H, chevaux, [], {}) is None
-    assert repo.enregistrer_pronostic_ml(cid, "h10", MATIN_7H, chevaux, [], {}) is not None
+    assert _publier(repo, cid, "h30") is not None
+    assert _publier(repo, cid, "h30") is None
+    assert _publier(repo, cid, "h10") is not None
     # Index partiel : les autres variantes ne sont pas concernées.
     with Session(repo.engine) as session:
         for _ in range(2):
@@ -621,13 +679,14 @@ def test_un_seul_pronostic_ml_par_course_et_horizon(repo):
         session.commit()
     with Session(repo.engine) as session:
         assert session.query(PredictionRun).filter_by(variante="ml").count() == 2
-    assert repo.horizons_publies(cid) == {"h30", "h10"}
+    assert repo.horizons_publies(cid, "v1") == {"h30", "h10"}
+    assert repo.horizons_publies(cid, "v2") == set()
 
 
 def test_ecriture_refusee_comptee_deja_publie(repo, modele, etat, monkeypatch):
     course_du_jour(repo)
     # Une autre écriture concurrente a déjà publié le matin entre la lecture et l'écriture.
-    monkeypatch.setattr(repo, "horizons_publies", lambda _cid: set())
+    monkeypatch.setattr(repo, "horizons_publies", lambda _cid, _version: set())
     assert pronostics_ml.passage(repo, modele, etat, MATIN_7H).publies == 1
     bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(seconds=30))
     assert (bilan.publies, bilan.deja_publies, bilan.erreurs) == (0, 1, 0)
@@ -639,15 +698,18 @@ def test_course_sans_partant_restant_signalee_une_fois(repo, modele, etat):
     instantane(repo, cid, 30, {1: 3.0, 2: 4.0}, statuts={1: "NON_PARTANT", 2: "NON_PARTANT"})
     maintenant = datetime(2026, 11, 14, 14, 31)
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant)
-    assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (1, 1, 0)  # le matin seulement
+    assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (1, 1, 0)  # le matin publié, h30 indisponible
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant + timedelta(seconds=30))
     assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (0, 0, 0)
-    assert [r["horizon"] for r in runs(repo, cid)] == ["matin"]
-    # Tous non partants en base aussi : rien au matin, signalé une fois.
+    publies = runs(repo, cid)
+    assert [(r["horizon"], r["statut"]) for r in publies] == [("matin", "publie"), ("h30", "indisponible")]
+    assert publies[1]["raison_indisponible"] == "partants_manquants" and publies[1]["chevaux"] == {}
+    # Tous non partants en base aussi : matin indisponible, signalé une fois.
     autre = ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT")],
                            heure_depart=datetime(2026, 11, 14, 16, 0))
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant + timedelta(minutes=1))
-    assert (bilan.sans_partant, bilan.erreurs) == (1, 0) and runs(repo, autre) == []
+    assert (bilan.sans_partant, bilan.erreurs) == (1, 0)
+    assert [(r["horizon"], r["statut"]) for r in runs(repo, autre)] == [("matin", "indisponible")]
 
 
 def test_h60_puis_h30_au_fil_du_temps(repo, modele, etat):
@@ -678,4 +740,333 @@ def test_runs_ml_hors_du_tableau_de_bord(repo, modele, etat):
     course_du_jour(repo)
     pronostics_ml.passage(repo, modele, etat, MATIN_7H)
     assert repo.courses_evaluables("live") == [] and len(repo.courses_evaluables("ml")) == 1
-    assert repo.horizons_publies(runs(repo)[0]["course_id"]) == {"matin"}
+    assert repo.horizons_publies(runs(repo)[0]["course_id"], version_modele(modele.parametres())) == {"matin"}
+
+
+# --- story 11.1 : pronostics publiés, ajout seul (sans catboost) -----------------------
+
+VERSION_A = "aaaaaaaa-cccccccc-bbbbbbbb"
+
+
+def test_version_du_modele_depuis_les_artefacts():
+    assert version_modele(ModeleUniforme().parametres()) == VERSION_A
+    assert version_modele({}) is None and version_modele(None) is None
+    assert version_modele({"modele_sha256": "a" * 64}) is None
+    for absent in ("modele_sha256", "params_sha256", "rapport_sha256"):
+        parametres = ModeleUniforme().parametres()
+        del parametres[absent]
+        assert version_modele(parametres) is None
+        assert version_modele(dict(parametres, **{absent: ""})) is None
+
+
+class ModeleSansVersion(ModeleUniforme):
+    def parametres(self):
+        parametres = super().parametres()
+        del parametres["params_sha256"]
+        return parametres
+
+
+def test_jamais_de_publication_sans_version(repo, etat, caplog):
+    course_du_jour(repo)
+    with caplog.at_level("ERROR"):
+        bilan = pronostics_ml.passage(repo, ModeleSansVersion(), etat, MATIN_7H)
+    assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (0, 0, 0)
+    assert runs(repo) == []
+    assert any("sans version" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
+
+
+def test_course_sans_participation_rien_ecrit_et_retentee(repo, etat, monkeypatch, caplog):
+    cid = course_du_jour(repo)
+    original = build_features.lire_courses_du_jour
+
+    def sans_participation(repository, jour):
+        courses = original(repository, jour)
+        for course, _ in courses:
+            course.partants = []
+        return courses
+
+    monkeypatch.setattr(pronostics_ml, "lire_courses_du_jour", sans_participation)
+    modele = ModeleUniforme()
+    with caplog.at_level("WARNING"):
+        for minute in range(2):
+            bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(minutes=minute))
+            assert (bilan.publies, bilan.sans_partant, bilan.deja_publies, bilan.erreurs) == (0, 0, 0, 0)
+    assert runs(repo) == []
+    assert sum("pas encore calculable" in r.getMessage() for r in caplog.records) == 1
+    # Partants ingérés : la course est publiée à la passe suivante.
+    monkeypatch.setattr(pronostics_ml, "lire_courses_du_jour", original)
+    assert pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(minutes=2)).publies == 1
+    assert [(r["horizon"], r["statut"]) for r in runs(repo, cid)] == [("matin", "publie")]
+
+
+def test_indisponible_ecriture_concurrente_comptee_et_journalisee(repo, etat, monkeypatch, caplog):
+    ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT"), (2, "BETA", None, "NON_PARTANT")],
+                   heure_depart=datetime(2026, 11, 14, 16, 0))
+    monkeypatch.setattr(repo, "horizons_publies", lambda _cid, _version: set())
+    modele = ModeleUniforme()
+    with caplog.at_level("INFO"):
+        bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H)
+        assert (bilan.sans_partant, bilan.deja_publies) == (1, 0)
+        bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(seconds=30))
+        assert (bilan.sans_partant, bilan.deja_publies, bilan.erreurs) == (0, 1, 0)
+    assert sum("aucun partant restant" in r.getMessage() for r in caplog.records) == 1
+    assert sum("déjà écrit" in r.getMessage() for r in caplog.records) == 1
+    assert len(runs(repo)) == 1
+
+
+@pytest.mark.parametrize("horizon", [None, "h99", "H30", ""])
+def test_horizon_inconnu_refuse(repo, horizon):
+    cid = _course_seule(repo)
+    with pytest.raises(ValueError, match="horizon"):
+        _publier(repo, cid, horizon)
+    with pytest.raises(ValueError, match="horizon"):
+        repo.enregistrer_pronostic_indisponible(cid, horizon, MATIN_7H, "v1", "partants_manquants")
+    assert runs(repo, cid) == []
+
+
+HEURES_UTC_ET_PROGRAMMES = [
+    (datetime(2026, 11, 14, 5, 59), VEILLE),
+    (datetime(2026, 11, 14, 6, 0), JOUR),
+    (datetime(2026, 3, 29, 4, 59), date(2026, 3, 28)),
+    (datetime(2026, 3, 29, 5, 0), date(2026, 3, 29)),
+    (datetime(2026, 10, 25, 5, 59), date(2026, 10, 24)),
+    (datetime(2026, 10, 25, 6, 0), date(2026, 10, 25)),
+    (datetime(2026, 3, 28, 23, 30), date(2026, 3, 28)),
+]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset indisponible (Windows)")
+@pytest.mark.parametrize("utc, attendu", HEURES_UTC_ET_PROGRAMMES)
+def test_jour_programme_horloge_du_systeme_en_utc(monkeypatch, utc, attendu):
+    """Branche de production (FUSEAU_HORLOGE = None) : l'heure naïve est
+    celle du système, UTC comme dans le conteneur."""
+    monkeypatch.setattr(pronostics_ml, "FUSEAU_HORLOGE", None)
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        assert pronostics_ml.jour_programme(utc, 7) == attendu
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_publication_normale_version_donnees_evaluation(repo, etat):
+    cid = course_du_jour(repo)
+    modele = ModeleUniforme()
+    assert pronostics_ml.passage(repo, modele, etat, MATIN_7H).publies == 1
+    instantane(repo, cid, 30, {n: 3.0 + n for n in range(1, 7)})
+    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 31)).publies == 1
+    matin, h30 = runs(repo, cid)
+    for run in (matin, h30):
+        assert run["statut"] == "publie" and run["raison_indisponible"] is None
+        assert run["modele_version"] == VERSION_A and run["en_evaluation"] is True
+        assert len(run["chevaux"]) == len(NOMS)
+    # Matin : historique complet jusqu'à la veille, donc 0 h UTC du jour.
+    assert matin["donnees_le"] == datetime(2026, 11, 14, 0, 0)
+    # Horizon : instant de l'instantané utilisé.
+    assert h30["donnees_le"] == datetime(2026, 11, 14, 12, 0)
+
+
+def test_sans_partant_ligne_indisponible_non_retentee(repo, etat, caplog):
+    cid = ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT"), (2, "BETA", None, "NON_PARTANT")],
+                         heure_depart=datetime(2026, 11, 14, 16, 0))
+    modele = ModeleUniforme()
+    with caplog.at_level("WARNING"):
+        bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H)
+        assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (0, 1, 0)
+        bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(minutes=1))
+        assert (bilan.publies, bilan.sans_partant, bilan.deja_publies, bilan.erreurs) == (0, 0, 0, 0)
+    [run] = runs(repo, cid)
+    assert (run["horizon"], run["statut"], run["raison_indisponible"]) == ("matin", "indisponible", "partants_manquants")
+    assert run["chevaux"] == {} and run["modele_version"] == VERSION_A and run["en_evaluation"] is True
+    assert sum("aucun partant restant" in r.getMessage() for r in caplog.records) == 1
+    # Même course, h60 sans partant : une ligne indisponible de plus.
+    instantane(repo, cid, 60, {1: 3.0, 2: 4.0}, statuts={1: "NON_PARTANT", 2: "NON_PARTANT"})
+    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 15, 1))
+    assert [(r["horizon"], r["statut"]) for r in runs(repo, cid)] == [
+        ("matin", "indisponible"), ("h60", "indisponible")]
+
+
+def test_raison_non_declaree_refusee(repo):
+    cid = _course_seule(repo)
+    with pytest.raises(ValueError, match="non déclarée"):
+        repo.enregistrer_pronostic_indisponible(cid, "matin", MATIN_7H, "v1", "on_ne_sait_pas")
+    with pytest.raises(ValueError, match="version"):
+        repo.enregistrer_pronostic_indisponible(cid, "matin", MATIN_7H, "", "partants_manquants")
+    with pytest.raises(ValueError, match="version"):
+        _publier(repo, cid, "matin", version=None)
+    assert runs(repo, cid) == []
+
+
+def test_statut_hors_liste_refuse_par_la_base(repo):
+    cid = _course_seule(repo)
+    with Session(repo.engine) as session:
+        session.add(PredictionRun(course_id=cid, cree_le=MATIN_7H, variante="ml", horizon="matin",
+                                  modele_version="v1", statut="brouillon"))
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+
+def test_meme_version_insertion_refusee_ligne_intacte(repo):
+    cid = _course_seule(repo)
+    premier = _publier(repo, cid, "h30", chevaux=[
+        {"num_pmu": 1, "probabilite": 0.7, "probabilite_fondamentale": 0.6, "cote": 2.0},
+        {"num_pmu": 2, "probabilite": 0.3, "probabilite_fondamentale": 0.4, "cote": 5.0},
+    ])
+    assert premier is not None
+    autre = [{"num_pmu": 1, "probabilite": 0.1, "probabilite_fondamentale": 0.1, "cote": 9.0}]
+    assert _publier(repo, cid, "h30", chevaux=autre, cree_le=MATIN_7H + timedelta(hours=1)) is None
+    assert repo.enregistrer_pronostic_indisponible(cid, "h30", MATIN_7H, "v1", "partants_manquants") is None
+    [run] = runs(repo, cid)
+    assert run["cree_le"] == MATIN_7H and run["statut"] == "publie"
+    assert run["chevaux"] == {1: (0.7, 0.6, 2.0), 2: (0.3, 0.4, 5.0)}
+
+
+def test_job_compte_deja_publie_pour_la_meme_version(repo, etat, monkeypatch):
+    course_du_jour(repo)
+    modele = ModeleUniforme()
+    assert pronostics_ml.passage(repo, modele, etat, MATIN_7H).publies == 1
+    monkeypatch.setattr(repo, "horizons_publies", lambda _cid, _version: set())
+    bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(seconds=30))
+    assert (bilan.publies, bilan.deja_publies, bilan.erreurs) == (0, 1, 0)
+    assert len(runs(repo)) == 1
+
+
+def test_nouvelle_version_coexiste_et_le_job_republie(repo, etat):
+    cid = course_du_jour(repo)
+    assert pronostics_ml.passage(repo, ModeleUniforme("a"), etat, MATIN_7H).publies == 1
+    # Modèle corrigé, rechargé : nouvelle version, le matin est republié à côté.
+    corrige = ModeleUniforme("d")
+    assert pronostics_ml.passage(repo, corrige, etat, MATIN_7H + timedelta(minutes=1)).publies == 1
+    assert pronostics_ml.passage(repo, corrige, etat, MATIN_7H + timedelta(minutes=2)).publies == 0
+    assert [(r["horizon"], r["modele_version"]) for r in runs(repo, cid)] == [
+        ("matin", VERSION_A), ("matin", "dddddddd-cccccccc-bbbbbbbb")]
+    assert repo.horizons_publies(cid, VERSION_A) == {"matin"}
+    assert repo.horizons_publies(cid, "dddddddd-cccccccc-bbbbbbbb") == {"matin"}
+
+
+def test_instantane_manque_journalise_aucune_ligne(repo, etat, caplog):
+    cid = course_du_jour(repo)
+    with caplog.at_level("WARNING"):
+        bilan = pronostics_ml.passage(repo, ModeleUniforme(), etat, datetime(2026, 11, 14, 14, 6))
+    assert (bilan.publies, bilan.manques) == (1, 1)
+    assert [r["horizon"] for r in runs(repo, cid)] == ["matin"]
+    assert any("Pronostic h60 manqué" in r.getMessage() for r in caplog.records)
+
+
+def test_index_unique_par_version_declare_pour_sqlite_et_postgresql(repo):
+    [index] = [i for i in PredictionRun.__table__.indexes if i.name == "uq_prediction_runs_ml_version"]
+    assert [c.name for c in index.columns] == ["course_id", "horizon", "modele_version"] and index.unique
+    assert str(index.dialect_options["sqlite"]["where"]) == "variante = 'ml'"
+    assert str(index.dialect_options["postgresql"]["where"]) == "variante = 'ml'"
+    en_base = {i["name"]: i for i in inspect(repo.engine).get_indexes("prediction_runs")}
+    assert en_base["uq_prediction_runs_ml_version"]["column_names"] == ["course_id", "horizon", "modele_version"]
+    assert "uq_prediction_runs_ml_horizon" not in en_base
+
+
+ANCIEN_SCHEMA = (
+    """CREATE TABLE prediction_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id),
+        cree_le DATETIME NOT NULL, variante VARCHAR(16) NOT NULL, degradee BOOLEAN NOT NULL,
+        manques TEXT NOT NULL, installation_id VARCHAR(64), donnees_modifiees BOOLEAN,
+        reglages_par_defaut BOOLEAN, terrain_modifie BOOLEAN, parametres TEXT, combinaisons TEXT,
+        horizon VARCHAR(8))""",
+    "CREATE UNIQUE INDEX uq_prediction_runs_ml_horizon ON prediction_runs (course_id, horizon) WHERE variante = 'ml'",
+    """CREATE TABLE prediction_chevaux (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES prediction_runs(id),
+        num_pmu INTEGER NOT NULL, probabilite FLOAT NOT NULL, cote FLOAT, top2 FLOAT, top3 FLOAT, top4 FLOAT,
+        value FLOAT, mise FLOAT, probabilite_fondamentale FLOAT)""",
+)
+
+
+def _instantane_base(engine):
+    with engine.connect() as conn:
+        return (
+            conn.execute(text("SELECT type, name, sql FROM sqlite_master ORDER BY name")).fetchall(),
+            conn.execute(text("SELECT * FROM prediction_runs ORDER BY id")).fetchall(),
+            conn.execute(text("SELECT * FROM prediction_chevaux ORDER BY id")).fetchall(),
+        )
+
+
+def test_migration_d_une_ancienne_base_idempotente(tmp_path, caplog):
+    url = f"sqlite:///{tmp_path / 'production.db'}"
+    repository = Repository(database_url=url)
+    cid = _course_seule(repository)
+    avec_artefacts = json.dumps(ModeleUniforme().parametres())
+    with repository.engine.begin() as conn:
+        conn.execute(text("DROP TABLE prediction_chevaux"))
+        conn.execute(text("DROP TABLE prediction_runs"))
+        for ddl in ANCIEN_SCHEMA:
+            conn.execute(text(ddl))
+        for run_id, variante, horizon, parametres in (
+            (1, "ml", "matin", avec_artefacts), (2, "ml", "h30", "{}"), (3, "ml", "h10", None),
+            (4, "live", None, None), (5, "ml", "h60", "pas du json"),
+        ):
+            conn.execute(text(
+                "INSERT INTO prediction_runs (id, course_id, cree_le, variante, degradee, manques, parametres, horizon) "
+                "VALUES (:id, :c, '2026-11-14 07:00:00', :v, 0, '[]', :p, :h)"
+            ), {"id": run_id, "c": cid, "v": variante, "p": parametres, "h": horizon})
+            conn.execute(text(
+                "INSERT INTO prediction_chevaux (run_id, num_pmu, probabilite) VALUES (:r, 1, 0.6), (:r, 2, 0.4)"
+            ), {"r": run_id})
+    repository.engine.dispose()
+
+    with caplog.at_level("INFO"):
+        repository = Repository(database_url=url)
+    assert any(r.levelname == "WARNING" and "3 pronostic(s) ML" in r.getMessage() for r in caplog.records)
+    colonnes = {c["name"] for c in inspect(repository.engine).get_columns("prediction_runs")}
+    assert {"modele_version", "donnees_le", "en_evaluation", "statut", "raison_indisponible"} <= colonnes
+    with repository.engine.connect() as conn:
+        lignes = conn.execute(text(
+            "SELECT id, modele_version, statut, en_evaluation, donnees_le, raison_indisponible "
+            "FROM prediction_runs ORDER BY id"
+        )).fetchall()
+        assert [tuple(l) for l in lignes] == [
+            (1, VERSION_A, "publie", 1, None, None),
+            (2, "inconnue", "publie", 1, None, None),
+            (3, "inconnue", "publie", 1, None, None),
+            (4, "inconnue", "publie", 1, None, None),
+            (5, "inconnue", "publie", 1, None, None),
+        ]
+        assert conn.execute(text("SELECT COUNT(*) FROM prediction_chevaux")).scalar() == 10
+    index = {i["name"] for i in inspect(repository.engine).get_indexes("prediction_runs")}
+    assert "uq_prediction_runs_ml_version" in index and "uq_prediction_runs_ml_horizon" not in index
+    # Les chevaux des lignes existantes sont toujours servis.
+    assert repository.dernier_pronostic_publie(cid)["horizon"] == "h10"
+    # La contrainte sur le statut existe aussi sur une base migrée.
+    with pytest.raises(IntegrityError):
+        with repository.engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO prediction_runs (course_id, cree_le, variante, degradee, manques, statut) "
+                "VALUES (:c, '2026-11-14 08:00:00', 'ml', 0, '[]', 'autre')"
+            ), {"c": cid})
+    # Une nouvelle version publie à côté des lignes migrées.
+    assert _publier(repository, cid, "matin", version="v2") is not None
+    assert _publier(repository, cid, "matin", version=VERSION_A) is None
+    avant = _instantane_base(repository.engine)
+    repository.engine.dispose()
+
+    # Second démarrage : rien ne change.
+    repository = Repository(database_url=url)
+    assert _instantane_base(repository.engine) == avant
+    repository.engine.dispose()
+
+
+TABLES_INALTERABLES = ("prediction_runs", "prediction_chevaux", "cotes_instantanees")
+MODELES_INALTERABLES = ("PredictionRun", "PredictionCheval", "CoteInstantanee")
+
+
+def test_repository_sans_mise_a_jour_ni_suppression_des_tables_inalterables():
+    """Ajout seul : aucune méthode du Repository ne modifie ni ne supprime
+    une ligne de ces tables (seule la migration du schéma rattrape
+    modele_version une fois, à l'ajout de la colonne)."""
+    sql_interdit = re.compile(
+        r"\b(UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+(%s)\b" % "|".join(TABLES_INALTERABLES), re.IGNORECASE)
+    for nom, methode in inspect_python.getmembers(Repository, inspect_python.isfunction):
+        if nom == "_migrate":
+            continue
+        source = inspect_python.getsource(methode)
+        assert not sql_interdit.search(source), nom
+        if any(m in source for m in MODELES_INALTERABLES + TABLES_INALTERABLES):
+            assert not re.search(r"\.(delete|update|merge)\(|on_conflict_do_update", source), nom
+            assert not re.search(r"(update|delete|supprim|modifi|effac)", nom), nom

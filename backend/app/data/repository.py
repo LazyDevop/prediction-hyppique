@@ -25,6 +25,27 @@ logger = logging.getLogger(__name__)
 # Horizons de publication ML, du plus ancien au plus récent.
 ORDRE_HORIZONS = ("matin", "h60", "h30", "h15", "h10")
 
+# Statuts d'un pronostic ML, et codes de raison déclarés d'un pronostic
+# indisponible (jamais de valeur inventée : la course est marquée telle).
+STATUT_PUBLIE = "publie"
+STATUT_INDISPONIBLE = "indisponible"
+RAISON_PARTANTS_MANQUANTS = "partants_manquants"
+RAISONS_INDISPONIBLE = frozenset({RAISON_PARTANTS_MANQUANTS})
+VERSION_INCONNUE = "inconnue"
+
+
+def version_modele(parametres) -> Optional[str]:
+    """Version d'un modèle ML publié, déterministe d'après ses artefacts :
+    8 premiers caractères du sha256 du modèle, de ses paramètres et du
+    rapport de combinaison. None si `parametres` (dict des paramètres d'un
+    run) n'en porte pas les trois."""
+    if not isinstance(parametres, dict):
+        return None
+    shas = [parametres.get(cle) for cle in ("modele_sha256", "params_sha256", "rapport_sha256")]
+    if not all(isinstance(sha, str) and sha for sha in shas):
+        return None
+    return "-".join(sha[:8] for sha in shas)
+
 DEFAULT_DATABASE_URL = "sqlite:///./hippique.db"
 
 
@@ -140,12 +161,61 @@ class Repository:
                 with self.engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE prediction_runs ADD COLUMN {nom} {type_sql}"))
 
-        index_runs = {idx["name"] for idx in inspect(self.engine).get_indexes("prediction_runs")}
-        if "uq_prediction_runs_ml_horizon" not in index_runs:
+        # Pronostics publiés (story 11.1) : version du modèle, date des
+        # données, statut. La version des lignes existantes est tirée de leurs
+        # `parametres` (sha256 des artefacts), sinon "inconnue" ; ajout et
+        # rattrapage dans une même transaction, donc faits une seule fois.
+        run_columns = {col["name"] for col in inspect(self.engine).get_columns("prediction_runs")}
+        if "modele_version" not in run_columns:
             with self.engine.begin() as conn:
+                conn.execute(text(
+                    f"ALTER TABLE prediction_runs ADD COLUMN modele_version VARCHAR(64) NOT NULL "
+                    f"DEFAULT '{VERSION_INCONNUE}'"
+                ))
+                versions = []
+                for run_id, brut in conn.execute(text(
+                    "SELECT id, parametres FROM prediction_runs WHERE variante = 'ml' AND parametres IS NOT NULL"
+                )):
+                    try:
+                        version = version_modele(json.loads(brut))
+                    except ValueError:
+                        version = None
+                    if version is not None:
+                        versions.append({"id": run_id, "version": version})
+                if versions:
+                    conn.execute(text("UPDATE prediction_runs SET modele_version = :version WHERE id = :id"), versions)
+                inconnues = conn.execute(text(
+                    "SELECT COUNT(*) FROM prediction_runs WHERE variante = 'ml' AND modele_version = :v"
+                ), {"v": VERSION_INCONNUE}).scalar() or 0
+                if inconnues:
+                    logger.warning("Migration : %d pronostic(s) ML sans trace des artefacts, version %r",
+                                   inconnues, VERSION_INCONNUE)
+                logger.info("Migration : modele_version rattrapée pour %d pronostic(s) ML, %d en %r",
+                            len(versions), inconnues, VERSION_INCONNUE)
+        colonnes_publication = {
+            "donnees_le": "DATETIME",
+            "en_evaluation": "BOOLEAN NOT NULL DEFAULT 1",
+            "statut": (
+                f"VARCHAR(16) NOT NULL DEFAULT '{STATUT_PUBLIE}' "
+                f"CHECK (statut IN ('{STATUT_PUBLIE}', '{STATUT_INDISPONIBLE}'))"
+            ),
+            "raison_indisponible": "TEXT",
+        }
+        for nom, type_sql in colonnes_publication.items():
+            if nom not in run_columns:
+                with self.engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE prediction_runs ADD COLUMN {nom} {type_sql}"))
+
+        # L'index unique par (course, horizon) devient (course, horizon,
+        # version) : un recalcul corrigé coexiste avec le premier.
+        index_runs = {idx["name"] for idx in inspect(self.engine).get_indexes("prediction_runs")}
+        if "uq_prediction_runs_ml_horizon" in index_runs or "uq_prediction_runs_ml_version" not in index_runs:
+            # Une seule transaction : jamais de base sans index unique.
+            with self.engine.begin() as conn:
+                conn.execute(text("DROP INDEX IF EXISTS uq_prediction_runs_ml_horizon"))
                 conn.execute(text("""
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_prediction_runs_ml_horizon
-                    ON prediction_runs (course_id, horizon) WHERE variante = 'ml'
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_prediction_runs_ml_version
+                    ON prediction_runs (course_id, horizon, modele_version) WHERE variante = 'ml'
                 """))
 
         cheval_columns = {col["name"] for col in inspect(self.engine).get_columns("prediction_chevaux")}
@@ -241,26 +311,31 @@ class Repository:
                 resultat.setdefault(cible, {})[num] = (statut, cote, pris_le)
             return resultat
 
-    def horizons_publies(self, course_id: int) -> Set[str]:
-        """Horizons déjà publiés par le service ML (variante "ml") pour cette course."""
+    def horizons_publies(self, course_id: int, modele_version: str) -> Set[str]:
+        """Horizons déjà écrits par le service ML (variante "ml") pour cette
+        course et cette version du modèle, quel que soit leur statut (un
+        pronostic indisponible n'est pas retenté pour la même version)."""
         with Session(self.engine) as session:
             return {h for (h,) in session.query(PredictionRun.horizon).filter(
                 PredictionRun.course_id == course_id,
                 PredictionRun.variante == "ml",
+                PredictionRun.modele_version == modele_version,
                 PredictionRun.horizon.isnot(None),
             )}
 
     def dernier_pronostic_publie(self, course_id: int) -> Optional[dict]:
         """Pronostic ML publié à l'horizon le plus récent (matin < h60 < h30 <
-        h15 < h10) pour cette course, ou None. Lecture seule. Un run sans
-        cheval exploitable (aucune ligne, ou probabilités non finies) est
-        ignoré ; un horizon inconnu est journalisé et ignoré. Retourne
+        h15 < h10) pour cette course, ou None. Lecture seule. Un pronostic
+        indisponible est ignoré (le dernier publié est servi à sa place), de
+        même qu'un run sans cheval exploitable (aucune ligne, ou probabilités
+        non finies) ; un horizon inconnu est journalisé et ignoré. Retourne
         {horizon, cree_le, degradee, chevaux: [{num_pmu, nom, probabilite}]},
         chevaux triés par probabilité décroissante."""
         with Session(self.engine) as session:
             runs = session.query(PredictionRun).options(selectinload(PredictionRun.chevaux)).filter(
                 PredictionRun.course_id == course_id,
                 PredictionRun.variante == "ml",
+                PredictionRun.statut == STATUT_PUBLIE,
             ).all()
             candidats = []
             for run in runs:
@@ -305,28 +380,85 @@ class Repository:
         chevaux: List[dict],
         manques: List[str],
         parametres: dict,
+        modele_version: str,
+        donnees_le: Optional[datetime],
+        en_evaluation: bool = True,
     ) -> Optional[int]:
-        """Un pronostic ML (variante "ml"), jamais réécrit. `chevaux` : dicts
-        num_pmu, probabilite (publiée), probabilite_fondamentale, cote (cote
-        utilisée, None au matin). None si cet horizon est déjà publié pour la
-        course (index unique partiel)."""
+        """Un pronostic ML publié (variante "ml", statut "publie"), jamais
+        réécrit. `chevaux` : dicts num_pmu, probabilite (publiée),
+        probabilite_fondamentale, cote (cote utilisée, None au matin). None
+        si cet horizon est déjà écrit pour la course et cette version du
+        modèle (index unique partiel) : la ligne existante reste intacte."""
+        if not chevaux:
+            raise ValueError("un pronostic publié a au moins un cheval")
+        return self._inserer_run_ml(PredictionRun(
+            course_id=course_id,
+            cree_le=cree_le,
+            variante="ml",
+            horizon=self._horizon_exige(horizon),
+            modele_version=self._version_exigee(modele_version),
+            donnees_le=donnees_le,
+            en_evaluation=bool(en_evaluation),
+            statut=STATUT_PUBLIE,
+            degradee=bool(manques),
+            manques=json.dumps(manques),
+            parametres=json.dumps(parametres),
+            chevaux=[
+                PredictionCheval(
+                    num_pmu=c["num_pmu"], probabilite=c["probabilite"],
+                    probabilite_fondamentale=c["probabilite_fondamentale"], cote=c.get("cote"),
+                )
+                for c in chevaux
+            ],
+        ))
+
+    def enregistrer_pronostic_indisponible(
+        self,
+        course_id: int,
+        horizon: str,
+        cree_le: datetime,
+        modele_version: str,
+        raison: str,
+        donnees_le: Optional[datetime] = None,
+        parametres: Optional[dict] = None,
+        en_evaluation: bool = True,
+    ) -> Optional[int]:
+        """Trace d'un pronostic ML impossible à calculer (statut
+        "indisponible") : un code de raison déclaré, aucun cheval, aucune
+        probabilité. Jamais réécrit ; None si cet horizon est déjà écrit pour
+        la course et cette version du modèle."""
+        if raison not in RAISONS_INDISPONIBLE:
+            raise ValueError(f"raison d'indisponibilité non déclarée : {raison!r}")
+        return self._inserer_run_ml(PredictionRun(
+            course_id=course_id,
+            cree_le=cree_le,
+            variante="ml",
+            horizon=self._horizon_exige(horizon),
+            modele_version=self._version_exigee(modele_version),
+            donnees_le=donnees_le,
+            en_evaluation=bool(en_evaluation),
+            statut=STATUT_INDISPONIBLE,
+            raison_indisponible=raison,
+            degradee=True,
+            manques=json.dumps([raison]),
+            parametres=json.dumps(parametres) if parametres is not None else None,
+            chevaux=[],
+        ))
+
+    @staticmethod
+    def _horizon_exige(horizon: str) -> str:
+        if horizon not in ORDRE_HORIZONS:
+            raise ValueError(f"horizon ML inconnu : {horizon!r}")
+        return horizon
+
+    @staticmethod
+    def _version_exigee(modele_version: str) -> str:
+        if not isinstance(modele_version, str) or not modele_version.strip():
+            raise ValueError("un pronostic ML porte toujours une version du modèle")
+        return modele_version
+
+    def _inserer_run_ml(self, run: PredictionRun) -> Optional[int]:
         with Session(self.engine) as session:
-            run = PredictionRun(
-                course_id=course_id,
-                cree_le=cree_le,
-                variante="ml",
-                horizon=horizon,
-                degradee=bool(manques),
-                manques=json.dumps(manques),
-                parametres=json.dumps(parametres),
-                chevaux=[
-                    PredictionCheval(
-                        num_pmu=c["num_pmu"], probabilite=c["probabilite"],
-                        probabilite_fondamentale=c["probabilite_fondamentale"], cote=c.get("cote"),
-                    )
-                    for c in chevaux
-                ],
-            )
             session.add(run)
             try:
                 session.commit()

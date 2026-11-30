@@ -46,12 +46,12 @@ def instantane(repo, course_id, cible, cotes):
         session.commit()
 
 
-def pronostic(repo, course_id, horizon, probas, fondamentales=None):
+def pronostic(repo, course_id, horizon, probas, fondamentales=None, version="v1", cree_le=datetime(2026, 11, 15, 11)):
     fondamentales = fondamentales or probas
     return repo.enregistrer_pronostic_ml(
-        course_id, horizon, datetime(2026, 11, 15, 11), [
+        course_id, horizon, cree_le, [
             {"num_pmu": n, "probabilite": p, "probabilite_fondamentale": fondamentales[n]} for n, p in probas.items()
-        ], [], {},
+        ], [], {}, modele_version=version, donnees_le=None,
     )
 
 
@@ -159,3 +159,21 @@ def test_cli(repo, monkeypatch, tmp_path, capsys):
     assert (tmp_path / "bilan_2026-11-15.md").exists()
     with pytest.raises(SystemExit):
         bp.parse_args(["--debut", "2026-11-14", "--jours", "2"])
+
+
+def test_indisponible_ignore(repo):
+    cid = course(repo, rangs={1: 1})
+    instantane(repo, cid, 10, COTES)
+    repo.enregistrer_pronostic_indisponible(cid, "h10", datetime(2026, 11, 15, 11), "v1", "partants_manquants")
+    assert bp.calculer(repo, JOUR, JOUR).lignes["h10"] == []
+    assert bp.premier_jour(repo) is None
+    assert bp.arrivees_manquantes(repo, JOUR) == 0
+
+
+def test_une_ligne_par_horizon_la_plus_recente(repo):
+    cid = course(repo, rangs={1: 1})
+    instantane(repo, cid, 10, COTES)
+    pronostic(repo, cid, "h10", {1: 0.2, 2: 0.5, 3: 0.3}, version="v1")
+    pronostic(repo, cid, "h10", PROBAS, version="v2", cree_le=datetime(2026, 11, 15, 11, 5))
+    [ligne] = bp.calculer(repo, JOUR, JOUR).lignes["h10"]
+    assert ligne.ll_modele == pytest.approx(-math.log(0.5))

@@ -294,3 +294,20 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-pronostic-publie-visible.md`
   summary: A horse withdrawn after the latest published horizon is still ranked by GET /courses/{id}/pronostic-publie and shown in the app.
   evidence: the route returns every prediction_chevaux row of the run; non-runner removal and renormalisation belong to story 11.4 (« ajusté »).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
+  summary: PostgreSQL roles and RLS for published forecasts and snapshots (only role_pronostics inserts ml rows, only role_cotes inserts snapshots, role_api inserts app rows only, role_ingestion writes neither, no role has UPDATE or DELETE), with one test per role on a real PostgreSQL.
+  evidence: Owner-approved scope for 11.1 (2026-11-29, "S puis A") delivered the SQLite part only; roles and RLS belong to stories 7.1/7.2. Insert-only is enforced today by the repository having no update/delete method (test), not by the database.
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
+  summary: Alembic revision for the prediction_runs columns modele_version, donnees_le, en_evaluation, statut (CHECK), raison_indisponible and the partial unique index uq_prediction_runs_ml_version (course_id, horizon, modele_version) WHERE variante = 'ml', plus the models/migrations concordance test (empty autogenerate diff).
+  evidence: 11.1 shipped them through Repository._migrate (SQLite ADD COLUMN, one-time modele_version backfill from parametres, old index uq_prediction_runs_ml_horizon dropped); story 7.1 replaces that mechanism with Alembic. The model already declares both sqlite_where and postgresql_where.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
+  summary: The daily bilan mixes model versions within one race (latest row per horizon regardless of `modele_version`) and never groups results by version.
+  evidence: Review of 11.1 — once a corrected model is published, one race's lines can combine version A's h30 with version B's matin; harmless while a single version exists.
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
+  summary: A new model version loaded mid-day publishes a `matin` forecast for every remaining race at that time, which the bilan then scores as a morning forecast.
+  evidence: Review of 11.1 — `horizons_publies` is per version, so the morning slot is empty for the new version; needs a rule (skip `matin` after the morning hour) decided with the owner.
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-1-pronostics-publies-ajout-seul.md`
+  summary: `courses_evaluables("ml")` and `pronostics_du_jour` do not filter `statut='publie'`; `pronostics_du_jour` would crash on an `indisponible` row if ever called with "ml".
+  evidence: Review of 11.1 — no current caller uses them with "ml" (dashboard is limited to live/rejeu/app), but a future one would.

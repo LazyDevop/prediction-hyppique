@@ -1,7 +1,9 @@
 from datetime import date, datetime
 from typing import Optional
 
-from sqlalchemy import text, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    text, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -114,10 +116,12 @@ class PredictionRun(Base):
     # des recalculs a posteriori ("rejeu"), qui ne prouvent rien.
     __tablename__ = "prediction_runs"
     __table_args__ = (
-        # Un seul pronostic ML par course et horizon (index partiel : les
-        # autres variantes ajoutent une ligne à chaque calcul).
-        Index("uq_prediction_runs_ml_horizon", "course_id", "horizon", unique=True,
-              sqlite_where=text("variante = 'ml'")),
+        # Un seul pronostic ML par course, horizon et version du modèle (index
+        # partiel : les autres variantes ajoutent une ligne à chaque calcul).
+        # Un recalcul corrigé est une nouvelle version : les deux coexistent.
+        Index("uq_prediction_runs_ml_version", "course_id", "horizon", "modele_version", unique=True,
+              sqlite_where=text("variante = 'ml'"), postgresql_where=text("variante = 'ml'")),
+        CheckConstraint("statut IN ('publie', 'indisponible')", name="ck_prediction_runs_statut"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -141,6 +145,21 @@ class PredictionRun(Base):
     # "matin" (fondamental seul) ou "h60", "h30", "h15", "h10" (combiné aux
     # cotes de l'instantané de cette cible).
     horizon: Mapped[Optional[str]] = mapped_column(String(8))
+    # Variante "ml" : version du modèle publié (hash des artefacts, voir
+    # repository.version_modele), "inconnue" pour les lignes antérieures
+    # sans trace des artefacts.
+    modele_version: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="inconnue", server_default="inconnue",
+    )
+    # Variante "ml" : données connues jusqu'à cet instant (UTC naïf) :
+    # instantané de cotes utilisé, ou 0 h UTC du lendemain du dernier jour
+    # d'historique pour le matin.
+    donnees_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    en_evaluation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, server_default="1")
+    # "publie", ou "indisponible" : la course n'a pas pu être calculée, avec
+    # un code de raison déclaré et aucune ligne de prediction_chevaux.
+    statut: Mapped[str] = mapped_column(String(16), nullable=False, default="publie", server_default="publie")
+    raison_indisponible: Mapped[Optional[str]] = mapped_column(Text)
     chevaux: Mapped[list["PredictionCheval"]] = relationship(back_populates="run", cascade="all, delete-orphan")
 
 

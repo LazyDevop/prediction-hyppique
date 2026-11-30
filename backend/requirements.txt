@@ -13,3 +13,6 @@ python-multipart
 # Inférence du modèle fondamental (service pronostics, jobs/pronostics_ml.py).
 # Même version que ml/ ; compatible numpy 1.26.4.
 catboost==1.2.10
+# Base des fuseaux pour zoneinfo (Europe/Paris, PRONOSTICS_HEURE) : absente
+# de Windows et des images Python minimales.
+tzdata==2026.6
