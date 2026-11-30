@@ -97,5 +97,5 @@ def test_partants_expose_le_marqueur_de_rang_impute():
     response = client.get(f"/courses/{course.id}/partants")
 
     assert response.status_code == 200
-    perf = response.json()[0]["performances"][0]
+    perf = response.json()["partants"][0]["performances"][0]
     assert (perf["rang"], perf["rang_impute"]) == (11, True)

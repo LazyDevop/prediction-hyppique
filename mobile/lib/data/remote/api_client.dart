@@ -98,9 +98,23 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi, PronosticPu
     return (response.data as List).map((j) => CourseSummary.fromJson(j as Map<String, dynamic>)).toList();
   }
 
+  /// `GET /courses/{id}/partants` : enveloppe `{partants, pronostic_publie,
+  /// apercu}` (story 11.2). Seuls les partants sont lus ici ; l'affichage du
+  /// pronostic et de l'aperçu vient avec la story 11.3. Pendant le
+  /// déploiement, une liste nue (serveur antérieur) est aussi acceptée ;
+  /// `partants` absent ou null donne une liste vide.
   Future<List<Horse>> getPartants(int courseId) async {
     final response = await _dio.get('/courses/$courseId/partants');
-    return (response.data as List).map((j) => _horseFromJson(j as Map<String, dynamic>)).toList();
+    final data = response.data;
+    final List<dynamic> liste;
+    if (data is List) {
+      liste = data;
+    } else if (data is Map<String, dynamic>) {
+      liste = (data['partants'] as List?) ?? const [];
+    } else {
+      liste = const [];
+    }
+    return liste.map((j) => _horseFromJson(j as Map<String, dynamic>)).toList();
   }
 
   /// Bouton "Voir tout l'historique" de la fiche cheval (section 7.4). Ne

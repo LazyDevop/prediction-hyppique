@@ -466,7 +466,7 @@ flowchart LR
 - **AD-14 benchmark: H-30 or closing odds.** The combined model beats the H-30 market but not the closing odds (AD-14 status). The owner decides which benchmark gates the reference engine and the commercial claim; until then AD-14 stays as written.
 - **Off-host backup destination** — where the `age`-encrypted dumps and the daily audit head export go (AD-19, AD-20). Owner human task. Owner: Lazyd.
 - **Domain purchase, DNS and certificates** — the topology is fixed (AD-21); buying the domain before story 7.3 reaches production is an owner human task.
-- **Fate of `POST /pronostics` (variante `app`)** — retire it or re-key it by `compte` in story 11.2; RLS confines it to `variante = 'app'` meanwhile (AD-14, AD-19).
+- **`POST /pronostics` (variante `app`) moves to accounts** — owner decision G (2026-11-30): the route is kept unchanged for now and, with story 8.1, moves to the account + tier class, keyed by `compte` instead of `installation_id`; RLS confines it to `variante = 'app'` meanwhile (AD-14, AD-19). Story 11.2 resolves the caller's tier from `PALIER_PAR_DEFAUT` (default `expert`) in `backend/app/api/deps_droits.py` until stories 8.1/9.2 replace that dependency's body; the tier matrix moves to `fixtures/acces_paliers.json` with story 9.2.
 - **Widget package shared between `mobile/` and `backoffice_web/`** — none at launch (AD-20); extract one if duplication grows.
 - **Encryption at rest of the mobile cache** (threat open item 9) — accepted unencrypted for launch; revisit with sqlcipher if paid content leaks from rooted devices.
 - **Retention of `appareil`, `session` and `journal_audit` data** — pending the Cameroon legal review (PRD §9.2).

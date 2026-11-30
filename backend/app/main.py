@@ -10,11 +10,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.acces_restreint import installer as installer_acces_restreint
+from app.api.deps_droits import valider_au_demarrage as valider_palier_par_defaut
 from app.api.routes_analyse import router as routes_analyse_router
 from app.api.routes_chevaux import router as routes_chevaux_router
 from app.api.routes_courses import router as routes_courses_router
 from app.api.routes_dashboard import router as routes_dashboard_router
 from app.api.routes_pronostics import router as routes_pronostics_router
+
+# Story 11.2 : PALIER_PAR_DEFAUT inconnu = refus de démarrer (RuntimeError
+# qui nomme la variable, jamais la valeur).
+valider_palier_par_defaut()
 
 app = FastAPI(title="Prediction Hippique")
 

@@ -343,54 +343,91 @@ class Repository:
                 PredictionRun.horizon.isnot(None),
             )}
 
-    def dernier_pronostic_publie(self, course_id: int) -> Optional[dict]:
-        """Pronostic ML publié à l'horizon le plus récent (matin < h60 < h30 <
-        h15 < h10) pour cette course, ou None. Lecture seule. Un pronostic
-        indisponible est ignoré (le dernier publié est servi à sa place), de
+    def pronostics_publies_par_course(self, course_ids: List[int]) -> Dict[int, List[dict]]:
+        """Pronostics ML publiés (statut "publie") de plusieurs courses, en un
+        nombre constant de requêtes quel que soit le nombre de courses.
+        Lecture seule. Un run d'horizon inconnu est journalisé et ignoré, de
         même qu'un run sans cheval exploitable (aucune ligne, ou probabilités
-        non finies) ; un horizon inconnu est journalisé et ignoré. Retourne
-        {horizon, cree_le, degradee, chevaux: [{num_pmu, nom, probabilite}]},
-        chevaux triés par probabilité décroissante."""
+        non finies). Retourne {course_id: [run]}, chaque run =
+        {id, horizon, cree_le, degradee, modele_version, donnees_le,
+        en_evaluation, chevaux: [{num_pmu, probabilite}]}, chevaux triés par
+        probabilité décroissante puis dossard. Jamais de probabilité
+        fondamentale ni de cote."""
+        resultat: Dict[int, List[dict]] = {}
+        ids = sorted(set(course_ids))
+        if not ids:
+            return resultat
         with Session(self.engine) as session:
             runs = session.query(PredictionRun).options(selectinload(PredictionRun.chevaux)).filter(
-                PredictionRun.course_id == course_id,
+                PredictionRun.course_id.in_(ids),
                 PredictionRun.variante == "ml",
                 PredictionRun.statut == STATUT_PUBLIE,
             ).all()
-            candidats = []
             for run in runs:
                 if run.horizon not in ORDRE_HORIZONS:
                     logger.warning(
-                        "Pronostic ML %s (course %s) : horizon inconnu %r, ignoré", run.id, course_id, run.horizon,
+                        "Pronostic ML %s (course %s) : horizon inconnu %r, ignoré",
+                        run.id, run.course_id, run.horizon,
                     )
                     continue
-                chevaux = [
-                    c for c in run.chevaux
-                    if c.probabilite is not None and math.isfinite(c.probabilite)
-                ]
-                if chevaux:
-                    candidats.append((run, chevaux))
-            if not candidats:
-                return None
-            run, chevaux_run = max(
-                candidats, key=lambda rc: (ORDRE_HORIZONS.index(rc[0].horizon), rc[0].cree_le, rc[0].id),
-            )
+                chevaux = sorted(
+                    (
+                        {"num_pmu": c.num_pmu, "probabilite": c.probabilite}
+                        for c in run.chevaux
+                        if c.probabilite is not None and math.isfinite(c.probabilite)
+                    ),
+                    key=lambda c: (-c["probabilite"], c["num_pmu"]),
+                )
+                if not chevaux:
+                    continue
+                resultat.setdefault(run.course_id, []).append({
+                    "id": run.id,
+                    "horizon": run.horizon,
+                    "cree_le": run.cree_le,
+                    "degradee": bool(run.degradee),
+                    "modele_version": run.modele_version,
+                    "donnees_le": run.donnees_le,
+                    "en_evaluation": bool(run.en_evaluation),
+                    "chevaux": chevaux,
+                })
+        return resultat
+
+    @staticmethod
+    def cle_recence(run: dict) -> tuple:
+        """Ordre de récence d'un run publié : horizon d'abord (matin < h60 <
+        h30 < h15 < h10), puis `cree_le`, puis id."""
+        return (ORDRE_HORIZONS.index(run["horizon"]), run["cree_le"], run["id"])
+
+    def dernier_pronostic_publie(
+        self, course_id: int, horizons: Optional[Tuple[str, ...]] = None,
+    ) -> Optional[dict]:
+        """Pronostic ML publié à l'horizon le plus récent (matin < h60 < h30 <
+        h15 < h10) pour cette course, parmi `horizons` s'il est donné, ou
+        None. Lecture seule. Un pronostic indisponible est ignoré (le dernier
+        publié est servi à sa place), de même qu'un run sans cheval
+        exploitable ; un horizon inconnu est journalisé et ignoré. Retourne
+        {horizon, cree_le, degradee, modele_version, donnees_le,
+        en_evaluation, chevaux: [{num_pmu, nom, probabilite}]}, chevaux triés
+        par probabilité décroissante."""
+        runs = self.pronostics_publies_par_course([course_id]).get(course_id, [])
+        if horizons is not None:
+            runs = [r for r in runs if r["horizon"] in horizons]
+        if not runs:
+            return None
+        run = max(runs, key=self.cle_recence)
+        with Session(self.engine) as session:
             noms = dict(session.query(Participation.num_pmu, Cheval.nom_normalise).join(
                 Cheval, Participation.cheval_id == Cheval.id,
             ).filter(Participation.course_id == course_id, Participation.num_pmu.isnot(None)).all())
-            chevaux = sorted(
-                (
-                    {"num_pmu": c.num_pmu, "nom": noms.get(c.num_pmu), "probabilite": c.probabilite}
-                    for c in chevaux_run
-                ),
-                key=lambda c: (-c["probabilite"], c["num_pmu"]),
-            )
-            return {
-                "horizon": run.horizon,
-                "cree_le": run.cree_le,
-                "degradee": bool(run.degradee),
-                "chevaux": chevaux,
-            }
+        return {
+            "horizon": run["horizon"],
+            "cree_le": run["cree_le"],
+            "degradee": run["degradee"],
+            "modele_version": run["modele_version"],
+            "donnees_le": run["donnees_le"],
+            "en_evaluation": run["en_evaluation"],
+            "chevaux": [{**c, "nom": noms.get(c["num_pmu"])} for c in run["chevaux"]],
+        }
 
     def enregistrer_pronostic_ml(
         self,

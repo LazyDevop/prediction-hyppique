@@ -2,10 +2,11 @@ import logging
 from datetime import date
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.api.deps_droits import construire_depuis_runs, construire_pronostic, horizons_autorises, palier_appelant
 from app.schemas.course import (
-    ChevalPronosticOut, CourseOut, ParticipationOut, PerformanceHistoriqueOut, PronosticPublieOut,
+    ChevalPronosticOut, CourseOut, PartantsOut, ParticipationOut, PerformanceHistoriqueOut, PronosticPublieOut,
 )
 from app.data import pmu_client
 from app.data.repository import Repository
@@ -17,11 +18,20 @@ router = APIRouter()
 repository = Repository()
 
 @router.get("/courses", response_model=List[CourseOut])
-def list_courses(date: Optional[date] = Query(None)):
+def list_courses(date: Optional[date] = Query(None), palier: str = Depends(palier_appelant)):
     if date is None:
         raise HTTPException(status_code=400, detail="Le paramètre date est requis")
     courses = repository.list_courses_for_date(date)
-    return [CourseOut.model_validate(course) for course in courses]
+    # Une seule lecture groupée des pronostics publiés, pas une par course.
+    runs = repository.pronostics_publies_par_course([course.id for course in courses])
+    resultat = []
+    for course in courses:
+        pronostic, apercu = construire_depuis_runs(course, palier, runs.get(course.id, []))
+        sortie = CourseOut.model_validate(course)
+        sortie.pronostic_publie = pronostic
+        sortie.apercu = apercu
+        resultat.append(sortie)
+    return resultat
 
 def _completer_historique_manquant(course: Course) -> Course:
     """Auto-guérison : si un partant non inédit n'a aucune performance passée
@@ -44,13 +54,14 @@ def _completer_historique_manquant(course: Course) -> Course:
         return course
 
 
-@router.get("/courses/{course_id}/partants", response_model=List[ParticipationOut])
-def get_partants(course_id: int):
+@router.get("/courses/{course_id}/partants", response_model=PartantsOut)
+def get_partants(course_id: int, palier: str = Depends(palier_appelant)):
     course = repository.get_course_by_id(course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course introuvable")
     course = _completer_historique_manquant(course)
-    return [
+    pronostic, apercu = construire_pronostic(course, palier, repository)
+    partants = [
         ParticipationOut(
             id=part.id,
             course_id=part.course_id,
@@ -90,16 +101,19 @@ def get_partants(course_id: int):
         )
         for part in course.participations
     ]
+    return PartantsOut(partants=partants, pronostic_publie=pronostic, apercu=apercu)
 
 @router.get("/courses/{course_id}/pronostic-publie", response_model=PronosticPublieOut)
-def get_pronostic_publie(course_id: int):
+def get_pronostic_publie(course_id: int, palier: str = Depends(palier_appelant)):
     """Dernier pronostic publié par le service `pronostics` (variante "ml"),
-    à l'horizon le plus récent. Lecture seule ; sans filtrage par palier
-    (tranche intermédiaire avant les stories 11.2/11.3)."""
+    à l'horizon le plus récent que le palier de l'appelant autorise (story
+    11.2). Lecture seule ; route intermédiaire, la forme servie avec la
+    course est celle de `/partants`."""
     course = repository.get_course_by_id(course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course introuvable")
-    pronostic = repository.dernier_pronostic_publie(course_id)
+    autorises = horizons_autorises(palier, course)
+    pronostic = repository.dernier_pronostic_publie(course_id, horizons=autorises) if autorises else None
     if pronostic is None:
         raise HTTPException(status_code=404, detail="Aucun pronostic publié")
     return PronosticPublieOut(

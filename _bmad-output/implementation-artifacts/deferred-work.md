@@ -326,3 +326,10 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-alembic.md`
   summary: The baseline revision (Boolean server defaults '0'/'1', `postgresql_where` index) and the concordance test have only run on SQLite; run them on PostgreSQL in story 7.2.
   evidence: Review of 7.1 — no PostgreSQL in the repo yet.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-2-pronostic-publie-par-palier.md`
+  summary: Owner decision G (2026-11-30) — `POST /pronostics` (variante `app`) is kept unchanged; with story 8.1 it moves to the account + tier class and is keyed by `compte` instead of `installation_id`.
+  evidence: Story 11.2 delivered before accounts (owner decision "P"); the spine's deferred line on `POST /pronostics` now records decision G.
+- source_spec: `_bmad-output/implementation-artifacts/spec-11-2-pronostic-publie-par-palier.md`
+  summary: The caller's tier is read from env `PALIER_PAR_DEFAUT` (default `expert`) by `palier_appelant()` in `backend/app/api/deps_droits.py`; stories 8.1/9.2 replace that dependency's body with the account's tier, and story 9.2 moves `HORIZONS_PAR_PALIER` into `fixtures/acces_paliers.json`.
+  evidence: Story 11.2 ships the per-tier payload with one process-wide tier; `docker-compose.yml` does not pass `PALIER_PAR_DEFAUT`, so production serves Expert (unchanged behaviour except the `/partants` envelope).

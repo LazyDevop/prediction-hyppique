@@ -39,6 +39,57 @@ void main() {
     expect(client.enTetesDeBase.containsKey('Authorization'), isFalse);
   });
 
+  test('getPartants : lit les partants dans l’enveloppe de la story 11.2', () async {
+    final adaptateur = _FauxAdaptateur(200, {
+      'partants': [_partantJson],
+      'pronostic_publie': {
+        'horizon': 'h30',
+        'modele_version': 'v1',
+        'donnees_le': '2026-11-29T13:30:00+00:00',
+        'en_evaluation': true,
+        'publie_le': '2026-11-29T13:31:00+00:00',
+        'degrade': false,
+        'chevaux': [
+          {'num_pmu': 5, 'probabilite': 0.5, 'rang': 1},
+        ],
+      },
+      'apercu': {'chevaux_changes': 2, 'horizon': 'h10', 'palier_requis': 'expert'},
+    });
+    final client = ApiClient(baseUrl: 'http://localhost:8000', adaptateur: adaptateur);
+
+    final chevaux = await client.getPartants(9);
+
+    expect(adaptateur.chemins, ['/courses/9/partants']);
+    expect(chevaux, hasLength(1));
+    expect(chevaux.single.nom, 'ECHO');
+    expect(chevaux.single.numPmu, 5);
+    expect(chevaux.single.chevalId, 77);
+    expect(chevaux.single.cote, 6.5);
+    expect(chevaux.single.performances.single.rang, 3);
+  });
+
+  test('getPartants : accepte une liste nue (serveur antérieur à la story 11.2)', () async {
+    final adaptateur = _FauxAdaptateur(200, [_partantJson]);
+    final client = ApiClient(baseUrl: 'http://localhost:8000', adaptateur: adaptateur);
+
+    final chevaux = await client.getPartants(9);
+
+    expect(adaptateur.chemins, ['/courses/9/partants']);
+    expect(chevaux.single.nom, 'ECHO');
+    expect(chevaux.single.numPmu, 5);
+  });
+
+  test('getPartants : enveloppe sans partants ou partants null -> liste vide', () async {
+    for (final corps in [
+      <String, Object?>{'pronostic_publie': null, 'apercu': null},
+      <String, Object?>{'partants': null, 'pronostic_publie': null, 'apercu': null},
+    ]) {
+      final client = ApiClient(baseUrl: 'http://localhost:8000', adaptateur: _FauxAdaptateur(200, corps));
+
+      expect(await client.getPartants(9), isEmpty);
+    }
+  });
+
   group('getPronosticPublie', () {
     test('200 : chemin /courses/{id}/pronostic-publie, pronostic décodé', () async {
       final adaptateur = _FauxAdaptateur(200, {
@@ -79,6 +130,38 @@ void main() {
     });
   });
 }
+
+/// Un partant tel que servi par `GET /courses/{id}/partants`.
+const _partantJson = <String, Object?>{
+  'id': 1,
+  'course_id': 9,
+  'cheval_id': 77,
+  'nom': 'ECHO',
+  'num_pmu': 5,
+  'age_a_la_course': 4,
+  'poids': null,
+  'cote_reference': 6.5,
+  'cote_direct': null,
+  'rang_arrivee': null,
+  'incident': null,
+  'inedit': false,
+  'driver': null,
+  'entraineur': null,
+  'performances': [
+    {
+      'date_course': '2026-11-01',
+      'hippodrome': 'VINCENNES',
+      'discipline': 'trot',
+      'allocation': null,
+      'distance': 2700.0,
+      'nb_participants': 12,
+      'rang': 3,
+      'rang_impute': false,
+      'terrain': null,
+      'incident': null,
+    },
+  ],
+};
 
 /// Transport HTTP de test : répond toujours [statut] avec [corps] en JSON
 /// et enregistre chaque requête.

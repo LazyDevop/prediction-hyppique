@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from conftest import repository_migre
-from app.api import routes_courses
+from app.api import deps_droits, routes_courses
 from app.data.models import PredictionCheval, PredictionRun
 from app.data.pmu_client import CourseInfo, PartantInfo
 from app.main import app
@@ -41,6 +41,8 @@ def repo(monkeypatch):
     atexit.register(_cleanup)
     repository = repository_migre(path)
     monkeypatch.setattr(routes_courses, "repository", repository)
+    # Palier par défaut (expert) : la route sert l'horizon le plus récent.
+    monkeypatch.setattr(deps_droits, "_palier_courant", deps_droits.PALIER_DEFAUT)
     yield repository
     repository.engine.dispose()
     _cleanup()

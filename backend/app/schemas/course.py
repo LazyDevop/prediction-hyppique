@@ -4,6 +4,51 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, computed_field, field_validator
 
 
+def _en_utc(v: Optional[datetime]) -> Optional[datetime]:
+    """Horodatage stocké naïf en UTC : le marquer UTC, avec son décalage."""
+    if v is None:
+        return None
+    if v.tzinfo is None:
+        return v.replace(tzinfo=timezone.utc)
+    return v.astimezone(timezone.utc)
+
+
+class ChevalPronosticCourseOut(BaseModel):
+    num_pmu: int
+    probabilite: float
+    # 1 = plus forte probabilité, calculé côté serveur.
+    rang: int
+
+
+class PronosticPublieCourseOut(BaseModel):
+    """Pronostic publié servi avec la course (story 11.2, AD-14) : un seul
+    horizon, le plus récent que le palier de l'appelant autorise. Jamais la
+    liste des horizons, ni value, mise, cote, H-2 ou probabilité
+    fondamentale. Pas de nom : `/partants` porte les noms."""
+
+    horizon: str
+    modele_version: str
+    donnees_le: Optional[datetime]
+    en_evaluation: bool
+    publie_le: datetime
+    degrade: bool
+    chevaux: List[ChevalPronosticCourseOut]
+
+    @field_validator("donnees_le", "publie_le")
+    @classmethod
+    def _marquer_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+        return _en_utc(v)
+
+
+class ApercuOut(BaseModel):
+    """Aperçu du plus récent pronostic publié que le palier ne voit pas :
+    jamais de nom, de dossard ni de probabilité."""
+
+    chevaux_changes: int
+    horizon: str
+    palier_requis: str
+
+
 class CourseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -24,6 +69,10 @@ class CourseOut(BaseModel):
     # numéros (saisie manuelle, import photo).
     numero_reunion: Optional[int] = None
     numero_course: Optional[int] = None
+    # Story 11.2 : pronostic publié autorisé par le palier, et aperçu du
+    # plus récent qu'il ne voit pas ; null si aucun.
+    pronostic_publie: Optional[PronosticPublieCourseOut] = None
+    apercu: Optional[ApercuOut] = None
 
     @computed_field
     @property
@@ -74,6 +123,15 @@ class ParticipationOut(BaseModel):
     driver: Optional[str]
     entraineur: Optional[str]
     performances: List[PerformanceHistoriqueOut]
+
+
+class PartantsOut(BaseModel):
+    """`GET /courses/{id}/partants` (story 11.2) : les partants, avec le
+    pronostic publié autorisé par le palier et son aperçu."""
+
+    partants: List[ParticipationOut]
+    pronostic_publie: Optional[PronosticPublieCourseOut] = None
+    apercu: Optional[ApercuOut] = None
 
 
 class ChevalPronosticOut(BaseModel):
