@@ -17,7 +17,7 @@ Le pronostic servi est le run `publie` le plus récent autorisé (ordre des
 horizons, puis `cree_le`), jamais une liste d'horizons. L'aperçu porte
 seulement le nombre de chevaux dont le rang a changé, l'horizon et le palier
 qui le débloque, pour le run `publie` le plus récent que le palier ne voit
-pas, et seulement si un pronostic est servi.
+pas, et seulement si un pronostic est servi ; jamais pour un visiteur.
 """
 
 import os
@@ -124,6 +124,11 @@ def construire_depuis_runs(
             for rang, c in enumerate(servi["chevaux"], start=1)
         ],
     )
+    # Pas d'aperçu pour un visiteur : il ne voit que des courses terminées,
+    # où annoncer un horizon plus récent n'a pas d'intérêt (porteur de
+    # projet, 2026-12-01).
+    if palier == VISITEUR:
+        return pronostic, None
     caches = [r for r in runs if r["horizon"] not in autorises]
     if not caches:
         return pronostic, None

@@ -245,6 +245,8 @@ def test_visiteur_course_finalisee_matin(repo, monkeypatch):
     corps, _ = partants(course_id)
 
     assert corps["pronostic_publie"]["horizon"] == "matin"
+    # Décision du porteur de projet (2026-12-01) : jamais d'aperçu visiteur.
+    assert corps["apercu"] is None
 
 
 def test_valeur_d_environnement_inconnue_refus_de_demarrer():

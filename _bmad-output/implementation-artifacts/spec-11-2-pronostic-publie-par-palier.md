@@ -67,6 +67,10 @@ context:
 - Given no `PALIER_PAR_DEFAUT`, when any route is called, then behaviour is Expert (today's production unchanged except the envelope).
 - Given `GET /courses?date=` with 50 races, then forecasts are read in a constant number of queries, not one per race.
 
+## Spec Change Log
+
+- Owner decision (2026-12-01, after delivery): no `apercu` for tier `visiteur` (it only sees finished races, where a teaser is pointless). Applied as a patch in `deps_droits.construire_depuis_runs`, test `test_visiteur_course_finalisee_matin`.
+
 ## Design Notes
 
 `chevaux_changes` = number of horses of the hidden forecast whose rank differs from the served one (a horse missing from the served set counts as changed). `publie_le` and `degrade` are added beyond AD-14's payload so 11.3 can write « Pronostic de 14 h 35 · H-30 ». `nom` is dropped from the new object: `/partants` carries names.
