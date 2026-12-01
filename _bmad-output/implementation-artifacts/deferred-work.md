@@ -333,3 +333,10 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-11-2-pronostic-publie-par-palier.md`
   summary: The caller's tier is read from env `PALIER_PAR_DEFAUT` (default `expert`) by `palier_appelant()` in `backend/app/api/deps_droits.py`; stories 8.1/9.2 replace that dependency's body with the account's tier, and story 9.2 moves `HORIZONS_PAR_PALIER` into `fixtures/acces_paliers.json`.
   evidence: Story 11.2 ships the per-tier payload with one process-wide tier; `docker-compose.yml` does not pass `PALIER_PAR_DEFAUT`, so production serves Expert (unchanged behaviour except the `/partants` envelope).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-courses-suivies-par-compte.md`
+  summary: `compteIdProvider` maps every non-`AsyncData` auth state (including a reload that still holds the previous value) to null, so any auth refresh briefly empties followed races and disables the star.
+  evidence: `auth_provider.dart` `compteIdProvider` reads only `AsyncData`; the followed-races provider resets on null (pre-existing provider, surfaced by review).
+- source_spec: `_bmad-output/implementation-artifacts/spec-courses-suivies-par-compte.md`
+  summary: The local cache has no `onDowngrade` policy, so reinstalling an older build fails to open the cache and drops programme and history to "no cache".
+  evidence: `DatabaseHelper.optionsOuverture` sets `onCreate`/`onUpgrade` only; true since version 2.

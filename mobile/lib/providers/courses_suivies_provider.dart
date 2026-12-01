@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local/courses_suivies_store.dart';
@@ -26,15 +27,24 @@ class EtatCoursesSuivies {
   CourseSuivie? operator [](String cle) => lignes[cle];
 }
 
-/// Courses suivies. L'étoile reste inactive tant que le cache n'a pas été
-/// lu (un tap ne peut donc pas écraser une ligne stockée depuis un état
-/// vide). Ensuite l'état de la session fait foi : il bascule tout de suite
-/// et l'écriture dans le cache suit en tâche de fond ; un cache
-/// indisponible n'empêche jamais de suivre une course pendant la session
-/// (la lecture échouée compte comme chargée, sans ligne).
+/// Courses suivies du compte de la session. L'étoile reste inactive tant
+/// que le cache de ce compte n'a pas été lu (un tap ne peut donc pas
+/// écraser une ligne stockée depuis un état vide), et sans session. Ensuite
+/// l'état de la session fait foi : il bascule tout de suite et l'écriture
+/// dans le cache suit en tâche de fond ; un cache indisponible n'empêche
+/// jamais de suivre une course pendant la session (la lecture échouée
+/// compte comme chargée, sans ligne).
+///
+/// Changement de compte : les lignes du précédent quittent l'écran aussitôt,
+/// sa lecture tardive est ignorée, ses instantanés en attente abandonnés ;
+/// ses écritures déjà parties restent sous son compte.
 class CoursesSuiviesNotifier extends Notifier<EtatCoursesSuivies> {
-  Future<void> _ecritures = Future.value();
+  /// Écritures en file, par compte.
+  final _ecritures = <String, Future<void>>{};
   int _generation = 0;
+
+  /// Compte dont [state] montre les lignes ; nul sans session.
+  String? _compte;
 
   /// Instantanés reçus avant la fin du chargement, appliqués ensuite.
   final _instantanesEnAttente = <CourseSummary>[];
@@ -43,15 +53,25 @@ class CoursesSuiviesNotifier extends Notifier<EtatCoursesSuivies> {
   EtatCoursesSuivies build() {
     final generation = ++_generation;
     _instantanesEnAttente.clear();
+    _compte = null;
     if (!ref.watch(suiviDisponibleProvider)) return const EtatCoursesSuivies();
-    _charger(ref.watch(coursesSuiviesStoreProvider), generation);
+    // Seulement l'identifiant : un verrouillage par PIN ne relit rien.
+    final compteId = ref.watch(compteIdProvider);
+    final store = ref.watch(coursesSuiviesStoreProvider);
+    // Identifiant vide : traité comme l'absence de session.
+    if (compteId == null || compteId.isEmpty) return const EtatCoursesSuivies();
+    _compte = compteId;
+    _charger(store, compteId, generation);
     return const EtatCoursesSuivies();
   }
 
-  Future<void> _charger(CoursesSuiviesStore store, int generation) async {
+  Future<void> _charger(CoursesSuiviesStore store, String compteId, int generation) async {
     List<CourseSuivie> lues;
     try {
-      lues = await store.lireCoursesSuivies();
+      // Une lecture voit les écritures déjà parties de ce compte.
+      await (_ecritures[compteId] ?? Future<void>.value());
+      if (!ref.mounted || generation != _generation) return;
+      lues = await store.lireCoursesSuivies(compteId);
     } catch (_) {
       lues = const [];
     }
@@ -64,8 +84,8 @@ class CoursesSuiviesNotifier extends Notifier<EtatCoursesSuivies> {
 
   bool estSuivie(String cleCourse) => state[cleCourse]?.suivie ?? false;
 
-  /// Bascule depuis l'écran d'une course ; sans clé PMU ou avant le
-  /// chargement, ne fait rien.
+  /// Bascule depuis l'écran d'une course ; sans clé PMU, sans session ou
+  /// avant le chargement, ne fait rien.
   void basculerCourse(CourseSummary course) {
     final cle = course.cleCourse;
     if (cle == null || !state.charge) return;
@@ -83,9 +103,9 @@ class CoursesSuiviesNotifier extends Notifier<EtatCoursesSuivies> {
 
   /// Course ouverte ou programme (re)chargé : remet à jour l'heure de départ
   /// et l'hippodrome des courses suivies concernées, sans toucher `suivie`,
-  /// `modifiee_le` ni `synchronise`.
+  /// `modifiee_le` ni `synchronise`. Sans session : rien.
   void actualiserInstantanes(Iterable<CourseSummary> courses) {
-    if (!ref.read(suiviDisponibleProvider)) return;
+    if (!ref.read(suiviDisponibleProvider) || _compte == null) return;
     if (!state.charge) {
       _instantanesEnAttente.addAll(courses);
       return;
@@ -98,14 +118,30 @@ class CoursesSuiviesNotifier extends Notifier<EtatCoursesSuivies> {
   }
 
   void _ecrire(CourseSuivie ligne) {
+    // Le compte est fixé maintenant : l'écriture reste sous lui même si un
+    // autre se connecte avant qu'elle ne parte.
+    final compteId = _compte;
+    if (compteId == null) return;
     state = EtatCoursesSuivies(lignes: {...state.lignes, ligne.cleCourse: ligne}, charge: state.charge);
     final store = ref.read(coursesSuiviesStoreProvider);
     // Écritures en file : la dernière bascule est toujours la dernière écrite.
-    _ecritures = _ecritures.then((_) => store.enregistrerCourseSuivie(ligne)).catchError((Object _) {});
+    late final Future<void> suite;
+    suite = (_ecritures[compteId] ?? Future<void>.value())
+        .then((_) => store.enregistrerCourseSuivie(compteId, ligne))
+        .catchError((Object _) {})
+        .whenComplete(() {
+      // File vide : l'entrée du compte est retirée.
+      if (identical(_ecritures[compteId], suite)) _ecritures.remove(compteId);
+    });
+    _ecritures[compteId] = suite;
   }
 
-  /// Attend la fin des écritures en cours (tests).
-  Future<void> ecrituresTerminees() => _ecritures;
+  /// Comptes dont des écritures sont encore en file (tests).
+  @visibleForTesting
+  Iterable<String> get comptesEnEcriture => _ecritures.keys;
+
+  /// Attend la fin des écritures en cours, tous comptes (tests).
+  Future<void> ecrituresTerminees() => Future.wait(_ecritures.values.toList());
 }
 
 final coursesSuiviesProvider =

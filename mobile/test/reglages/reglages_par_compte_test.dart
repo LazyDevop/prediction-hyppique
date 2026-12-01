@@ -128,10 +128,10 @@ class _Repo extends CourseRepository {
 
 class _Suivies implements CoursesSuiviesStore {
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() async => [];
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) async => [];
 
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) async {}
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) async {}
 }
 
 Future<void> _tours() => Future<void>.delayed(Duration.zero);
@@ -416,6 +416,7 @@ void main() {
     );
     addTearDown(db.close);
     DatabaseHelper.instance.setDatabaseForTesting(db);
+    addTearDown(DatabaseHelper.instance.reinitialiserPourTests);
     await db.insert('historique_performances', {'cheval_id': 42, 'hippodrome': 'CABOURG', 'rang': 3});
     await db.insert('programme_courses', {
       'id': 7,

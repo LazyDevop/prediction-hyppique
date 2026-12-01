@@ -50,12 +50,13 @@ import 'paliers_test_helpers.dart';
 
 part 'paliers_revue.part.dart';
 
+/// Lignes du compte des sessions pré-remplies ([compteTest]).
 class _Store implements CoursesSuiviesStore {
   final lignes = <CourseSuivie>[];
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() async => lignes;
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) async => compteId == compteTest ? lignes : [];
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) async {}
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) async {}
 }
 
 class _Repo extends CourseRepository {

@@ -36,14 +36,20 @@ final _maintenant = DateTime(2026, 11, 23, 10);
 final _etoile = find.byKey(const Key('etoile-suivi-course'));
 final _section = find.byKey(const Key('section-courses-suivies'));
 
+/// Compte de la session de ces tests.
+const _compte = 'compte-a';
+
+/// Lignes par compte ; [lignes] : celles de [_compte].
 class _StoreMemoire implements CoursesSuiviesStore {
-  final lignes = <String, CourseSuivie>{};
+  final parCompte = <String, Map<String, CourseSuivie>>{};
+  Map<String, CourseSuivie> get lignes => parCompte.putIfAbsent(_compte, () => {});
 
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() async => lignes.values.toList();
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) async => [...?parCompte[compteId]?.values];
 
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) async => lignes[course.cleCourse] = course;
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) async =>
+      parCompte.putIfAbsent(compteId, () => {})[course.cleCourse] = course;
 }
 
 /// Lecture du cache retenue jusqu'à [lecture].complete().
@@ -53,13 +59,15 @@ class _StoreLent implements CoursesSuiviesStore {
   int ecritures = 0;
 
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() async {
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) async {
+    expect(compteId, _compte);
     await lecture.future;
     return lignes.values.toList();
   }
 
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) async {
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) async {
+    expect(compteId, _compte);
     ecritures++;
     lignes[course.cleCourse] = course;
   }
@@ -67,10 +75,11 @@ class _StoreLent implements CoursesSuiviesStore {
 
 class _StoreEnPanne implements CoursesSuiviesStore {
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() => Future.error(StateError('cache indisponible'));
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) => Future.error(StateError('cache indisponible'));
 
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) => Future.error(StateError('cache indisponible'));
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) =>
+      Future.error(StateError('cache indisponible'));
 }
 
 class _FauxRepo extends CourseRepository {
@@ -153,6 +162,7 @@ Future<ProviderContainer> _conteneur({
     coursesSuiviesStoreProvider.overrideWithValue(store ?? _StoreMemoire()),
     estWebProvider.overrideWithValue(web),
     horlogeMuraleProvider.overrideWithValue(horloge ?? () => _maintenant),
+    compteIdProvider.overrideWithValue(_compte),
     courseRepositoryProvider.overrideWithValue(repo ?? _FauxRepo(programme)),
     palierFixe(),
   ]);

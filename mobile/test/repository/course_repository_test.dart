@@ -68,6 +68,7 @@ void main() {
     ''');
     await db.delete('programme_courses');
     DatabaseHelper.instance.setDatabaseForTesting(db);
+    addTearDown(DatabaseHelper.instance.reinitialiserPourTests);
 
     api = _FakeCoursesApi();
     repo = CourseRepository(ApiClient(), DatabaseHelper.instance, api);

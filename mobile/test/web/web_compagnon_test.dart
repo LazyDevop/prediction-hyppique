@@ -41,10 +41,10 @@ part 'web_revue.part.dart';
 
 class _StoreMemoire implements CoursesSuiviesStore {
   @override
-  Future<List<CourseSuivie>> lireCoursesSuivies() async => [];
+  Future<List<CourseSuivie>> lireCoursesSuivies(String compteId) async => [];
 
   @override
-  Future<void> enregistrerCourseSuivie(CourseSuivie course) async {}
+  Future<void> enregistrerCourseSuivie(String compteId, CourseSuivie course) async {}
 }
 
 class _FauxRepo extends CourseRepository {
