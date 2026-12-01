@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 12:00
-last_updated: 11-30-2026 18:00
+last_updated: 12-01-2026 18:30
 project: prediction-hyppique
 project_key: NOKEY
 tracking_system: file-system
@@ -82,7 +82,7 @@ development_status:
   epic-6-retrospective: optional
 
   epic-7: in-progress
-  7-1-mises-à-jour-du-serveur-sans-perte-de-données-alembic: review
+  7-1-mises-à-jour-du-serveur-sans-perte-de-données-alembic: review  # revue du 2026-12-01 : 9 correctifs et 1 décision ouverts (spec-7-1, Review Findings)
   7-2-passer-de-sqlite-à-postgresql: backlog
   7-3-https-et-origines-autorisées: backlog
   7-4-limitation-du-débit: backlog
@@ -94,28 +94,28 @@ development_status:
   7-10-écrivain-du-journal-d-audit: backlog
   epic-7-retrospective: optional
 
-  epic-8: backlog
-  8-1-créer-son-compte-et-se-connecter-par-son-numéro: backlog
+  epic-8: in-progress
+  8-1-créer-son-compte-et-se-connecter-par-son-numéro: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-8-1-8-3)
   8-2-session-sécurisée-et-renouvellement-des-jetons: backlog
-  8-3-code-pin-et-verrouillage: backlog
-  8-4-profil-et-email-de-secours: backlog
+  8-3-code-pin-et-verrouillage: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-8-1-8-3)
+  8-4-profil-et-email-de-secours: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-8-4-8-6)
   8-5-récupérer-son-compte-et-changer-de-numéro: backlog
-  8-6-mes-appareils-et-limite-d-appareils: backlog
-  8-7-rattacher-son-ordinateur-par-qr-code: backlog
-  8-8-retrouver-ses-sélections-et-pronostics-sur-tous-ses-appareil: backlog
-  8-9-suivre-une-course: backlog
+  8-6-mes-appareils-et-limite-d-appareils: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-8-4-8-6)
+  8-7-rattacher-son-ordinateur-par-qr-code: in-progress  # web fait (spec-web-compagnon-8-7) ; téléphone en brouillon (spec-8-7-scan-telephone) ; serveur à faire
+  8-8-retrouver-ses-sélections-et-pronostics-sur-tous-ses-appareil: backlog  # préalable local fait : réglages et courses suivies rangés par compte sur l'appareil (spec-reglages-par-compte, spec-courses-suivies-par-compte)
+  8-9-suivre-une-course: in-progress  # côté appareil fait (spec-8-9) ; synchro attend 8.8
   epic-8-retrospective: optional
 
-  epic-9: backlog
+  epic-9: in-progress
   9-0-vérifier-les-règles-de-paiement-google-play-oq-18: backlog
   9-1-droits-datés-et-organisations: backlog
   9-2-le-serveur-filtre-selon-le-palier: backlog
   9-3-droits-disponibles-hors-ligne: backlog
-  9-4-catalogue-des-offres: backlog
-  9-5-payer-par-mobile-money: backlog
+  9-4-catalogue-des-offres: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-9-4-9-5)
+  9-5-payer-par-mobile-money: in-progress  # côté app fait derrière une API factice ; côté serveur à faire (spec-9-4-9-5)
   9-6-offre-duo: backlog
   9-7-rapprochement-quotidien: backlog
-  9-8-fonctionnalités-verrouillées-dans-l-app: backlog
+  9-8-fonctionnalités-verrouillées-dans-l-app: in-progress  # côté app fait avec paliers de démo (spec-9-8) ; filtrage serveur = 9.2
   9-9-quota-d-import-photo-par-palier: backlog
   9-10-écrans-payants-protégés: backlog
   9-11-nouvel-appareil-sur-un-compte-payant-alerte-email-et-délai-d: backlog
@@ -134,7 +134,7 @@ development_status:
   epic-11: in-progress
   11-1-pronostics-et-instantanés-publiés-en-ajout-seul: review
   11-2-le-pronostic-publié-servi-avec-la-course-selon-le-palier: review
-  11-3-voir-le-pronostic-publié-par-défaut-le-mode-expert-à-part: backlog
+  11-3-voir-le-pronostic-publié-par-défaut-le-mode-expert-à-part: backlog  # tranche intermédiaire déjà livrée (spec-pronostic-publie-visible)
   11-4-un-non-partant-sur-un-pronostic-publié-ajusté: backlog
   11-5-le-multi-sur-le-jeu-de-probabilités-actif: backlog
   epic-11-retrospective: optional
