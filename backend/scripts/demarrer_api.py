@@ -8,8 +8,9 @@ révision Alembic `head`, puis lance uvicorn. Seul ce script migre.
 - base en retard : sauvegarde, `upgrade head`.
 
 Aucune ligne perdue : le nombre de lignes de chaque table est comparé avant
-et après. Une migration en échec journalise l'erreur, sort en code 1, ne
-lance pas uvicorn et laisse la sauvegarde en place.
+et après. Une migration en échec (perte de lignes comprise) restaure la base
+depuis la sauvegarde, journalise l'erreur, sort en code 1, ne lance pas
+uvicorn et laisse la sauvegarde en place.
 
 Usage :
     python scripts/demarrer_api.py                 # migre puis lance uvicorn
@@ -48,28 +49,47 @@ def preparer_base(url: str) -> str:
         config = migration.config_alembic(url)
         if etat == migration.VIDE:
             command.upgrade(config, "head")
+            _verifier_revision(repository, head)
         else:
             avant = migration.compter_lignes(repository.engine)
-            migration.sauvegarder(url, head)
-            if etat == migration.ANCIEN_FORMAT:
-                # Dernier passage de l'ancienne mise au format (create_all
-                # pour une base plus ancienne encore, comme le faisait chaque
-                # Repository() avant Alembic), puis estampille.
-                Base.metadata.create_all(repository.engine)
-                repository._migrate()
-                command.stamp(config, migration.REVISION_BASELINE)
-            command.upgrade(config, "head")
-            apres = migration.compter_lignes(repository.engine)
-            pertes = {t: (n, apres.get(t, 0)) for t, n in avant.items() if apres.get(t, 0) < n}
-            if pertes:
-                raise RuntimeError(f"Lignes perdues par la migration (avant, après) : {pertes}")
-            logger.info("Lignes par table, inchangées : %s", apres)
-        if not migration.revision_a_jour(repository.engine):
-            raise RuntimeError(f"Base pas à {head} après la migration")
+            sauvegarde = migration.sauvegarder(url, head)
+            try:
+                _migrer(repository, config, etat, avant, head)
+            except BaseException:
+                # La migration a pu estampiller head avant l'échec : sans
+                # restauration, le redémarrage suivant servirait cette base.
+                repository.engine.dispose()
+                try:
+                    migration.restaurer(url, sauvegarde)
+                except Exception:
+                    logger.exception("Restauration de %s en échec : restaurer la base à la main", sauvegarde)
+                raise
         logger.info("Base migrée à la révision %s", head)
         return etat
     finally:
         repository.engine.dispose()
+
+
+def _migrer(repository: Repository, config, etat: str, avant: dict, head: str) -> None:
+    if etat == migration.ANCIEN_FORMAT:
+        # Dernier passage de l'ancienne mise au format (create_all pour une
+        # base plus ancienne encore, comme le faisait chaque Repository()
+        # avant Alembic), puis estampille.
+        Base.metadata.create_all(repository.engine)
+        repository._migrate()
+        command.stamp(config, migration.REVISION_BASELINE)
+    command.upgrade(config, "head")
+    apres = migration.compter_lignes(repository.engine)
+    pertes = {t: (n, apres.get(t, 0)) for t, n in avant.items() if apres.get(t, 0) < n}
+    if pertes:
+        raise RuntimeError(f"Lignes perdues par la migration (avant, après) : {pertes}")
+    logger.info("Lignes par table, inchangées : %s", apres)
+    _verifier_revision(repository, head)
+
+
+def _verifier_revision(repository: Repository, head: str) -> None:
+    if not migration.revision_a_jour(repository.engine):
+        raise RuntimeError(f"Base pas à {head} après la migration")
 
 
 def lancer_uvicorn() -> None:

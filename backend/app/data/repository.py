@@ -10,6 +10,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.data import migration
 from app.data.models import (
     Base, CoteInstantanee, Course, Cheval, Participation, PerformanceHistorique, PredictionCheval, PredictionRun,
 )
@@ -82,8 +83,6 @@ class Repository:
 
     def revision_a_jour(self) -> bool:
         """Vrai si la base est à la révision Alembic `head` du code."""
-        from app.data import migration  # import local : migration importe ce module
-
         return migration.revision_a_jour(self.engine)
 
     def _migrate(self) -> None:

@@ -1,19 +1,20 @@
-# Story 7.8 (AD-21, couche 1) : réapplique la liste blanche du port 8000
-# après le boot et après chaque (re)démarrage de Docker ; l'arrêt du service
-# (systemctl disable --now) retire le saut et la chaîne (--retirer).
+# Story 7.8 (AD-21, couche 1) : applique la liste blanche du port 8000 AVANT
+# Docker, au boot et à chaque démarrage de Docker, et ne la retire jamais
+# d'elle-même : aucun instant où les conteneurs publient 8000 sans filtre.
+# Le script crée DOCKER-USER s'il le faut ; Docker la réutilise sans la vider.
+# Levée : sudo acces_restreint.sh --retirer, puis systemctl disable (voir
+# docs/acces-restreint.md, section 7).
 # Sans argument, le script lit ips_autorisees.local.conf s'il existe, sinon
 # ips_autorisees.conf. Installation : voir docs/acces-restreint.md.
 [Unit]
 Description=Liste blanche hote du port 8000 (acces restreint, story 7.8)
-Requires=docker.service
-After=docker.service
-PartOf=docker.service
+Before=docker.service
+After=network-pre.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/bash /opt/prediction-hyppique/deploy/firewall/acces_restreint.sh
-ExecStop=/bin/bash /opt/prediction-hyppique/deploy/firewall/acces_restreint.sh --retirer
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target docker.service

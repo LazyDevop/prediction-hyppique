@@ -68,6 +68,24 @@ context:
 - Given a copy of the real production database, when `demarrer_api.py` runs twice, then the first run backs up and migrates, the second does nothing, and every table keeps its row count.
 - Given `docker build` of `backend/`, then the image contains `alembic.ini`, `alembic/`, `scripts/`.
 
+### Review Findings
+
+- [x] [Review][Patch] Row loss or a failed post-upgrade check leaves the database at `head`: restore `.avant-<head>.bak` over the database before exiting 1 (owner decision 2026-12-01, option 1) [backend/scripts/demarrer_api.py:61-68]
+- [x] [Review][Decision] AC1 shown only on a synthetic old-format database — resolved 2026-12-01 (owner decision, option 1): ran `scripts/demarrer_api.py --sans-serveur` twice, in a throwaway `prediction-hyppique-api` container with this repo's `backend/` mounted, on a copy of production's pre-Alembic `hippique.db.avant-0001_baseline.bak` (1.87 GB). Run 1: `ancien_format` → backup (393 s on a Windows bind mount), `_migrate()`, stamp `0001_baseline`, no row lost: chevaux 66153, cotes_instantanees 16044, courses 66573, participations 803675, performances_historiques 817370, prediction_chevaux 1086079, prediction_runs 89418; exit 0. Run 2: `a_jour`, nothing done, exit 0. Production itself was migrated on 2026-11-30 (its `.avant-0001_baseline.bak` is dated 2026-11-30 12:29).
+- [x] [Review][Patch] Scheduler's revision check inside the loop is never exercised: the only test stops in the startup wait, so deleting the check at :40 keeps the suite green [backend/app/jobs/scheduler.py:40]
+- [x] [Review][Patch] Unreadable-revision branch (`except Exception`) in `base_a_jour_sinon_signaler` has no test [backend/app/data/migration.py:204]
+- [x] [Review][Patch] Backup rotation can delete the backup just made when an older `.bak` has a later mtime; exclude `cible` from the files removed [backend/app/data/migration.py:183]
+- [x] [Review][Patch] A `.bak.tmp` left by a killed backup (SIGKILL) stays on disk and counts against the free-space check; remove it before the check [backend/app/data/migration.py:155]
+- [x] [Review][Patch] Comment on the local import is wrong: `migration` does not import `repository` [backend/app/data/repository.py:85]
+- [x] [Review][Patch] `alembic.ini` header advertises a manual `upgrade head`, which skips the backup and the row-count check; point to `scripts/demarrer_api.py --sans-serveur` instead [backend/alembic.ini:4]
+- [x] [Review][Patch] Call-site test counts only bare `Repository(...)` calls; `module.Repository(...)` escapes it [backend/tests/test_migration.py:714]
+- [x] [Review][Patch] AC2 checked by grepping the Dockerfile only; run `docker build -t hippique-api-test backend` and check the image for the three paths [backend/Dockerfile:19]
+- [x] [Review][Defer] Row-loss check refuses any future revision that deliberately drops, merges or deduplicates rows; no per-revision allow-list [backend/scripts/demarrer_api.py:63] — deferred, pre-existing
+- [x] [Review][Defer] On a database older than the dedup/rebuild steps, the last `_migrate()` deletes duplicate or orphan rows, so startup is refused after the file was changed (backup kept, fail-safe) [backend/app/data/repository.py:89] — deferred, pre-existing
+- [x] [Review][Defer] An existing `.avant-<head>.bak` is reused without checking it matches the current data (e.g. re-migration after a restore) [backend/app/data/migration.py:152] — deferred, pre-existing
+- [x] [Review][Defer] Startup runtime on the 1.9 GB database: no free-space margin for batch table rebuilds, no SIGTERM handling as PID 1 before `execv`, no healthcheck `start_period` [backend/scripts/demarrer_api.py:39] — deferred, pre-existing
+- [x] [Review][Defer] Any non-empty unversioned database is treated as `ANCIEN_FORMAT`; a wrong `DATABASE_URL` pointing to another SQLite file would get `_migrate()` and a stamp [backend/app/data/migration.py:112] — deferred, pre-existing
+
 ## Design Notes
 
 Backup only when something will be applied (old format or revision < head): the database is ~1.9 GB, a copy per restart would fill the volume. Schema-equality test tolerates differences that are representation-only on SQLite (UniqueConstraint vs unique index with same name and columns; CHECK placement); list each tolerated difference explicitly in the test.

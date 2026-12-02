@@ -152,6 +152,10 @@ def sauvegarder(url: str, revision_cible: str) -> Path:
     if cible.exists():
         logger.warning("Sauvegarde %s déjà présente (tentative précédente) : conservée, pas de nouvelle copie", cible)
         return cible
+    temporaire = cible.with_name(cible.name + ".tmp")
+    # Laissé par une sauvegarde tuée (SIGKILL) : illisible comme base SQLite,
+    # il ferait échouer la copie, et il occupe la place à vérifier.
+    temporaire.unlink(missing_ok=True)
     taille = sum(f.stat().st_size for f in (base, base.with_name(base.name + "-wal")) if f.exists())
     libre = shutil.disk_usage(cible.parent).free
     if libre < MARGE_ESPACE_SAUVEGARDE * taille:
@@ -159,18 +163,9 @@ def sauvegarder(url: str, revision_cible: str) -> Path:
             f"Place insuffisante pour sauvegarder la base : {libre} octets libres dans {cible.parent}, "
             f"{MARGE_ESPACE_SAUVEGARDE} x {taille} exigés ; libérer de la place puis redémarrer"
         )
-    temporaire = cible.with_name(cible.name + ".tmp")
     debut = time.monotonic()
     try:
-        source = sqlite3.connect(str(base), timeout=30)
-        try:
-            destination = sqlite3.connect(str(temporaire))
-            try:
-                source.backup(destination)
-            finally:
-                destination.close()
-        finally:
-            source.close()
+        _copier_sqlite(base, temporaire)
         # Renommage atomique : jamais de .bak tronqué compté parmi les sauvegardes.
         os.replace(temporaire, cible)
     except BaseException:
@@ -180,7 +175,10 @@ def sauvegarder(url: str, revision_cible: str) -> Path:
             pass
         raise
     logger.info("Base sauvegardée : %s (%.0f s)", cible, time.monotonic() - debut)
-    for ancienne in sauvegardes(base)[:-NB_SAUVEGARDES]:
+    # La copie du jour n'est jamais évincée, même si une ancienne porte une
+    # date de modification plus récente (horloge décalée, copie restaurée).
+    anciennes = [p for p in sauvegardes(base) if p != cible]
+    for ancienne in anciennes[:max(0, len(anciennes) - (NB_SAUVEGARDES - 1))]:
         try:
             ancienne.unlink()
         except OSError:
@@ -190,6 +188,29 @@ def sauvegarder(url: str, revision_cible: str) -> Path:
             continue
         logger.info("Ancienne sauvegarde supprimée : %s", ancienne)
     return cible
+
+
+def _copier_sqlite(source_chemin: Path, destination_chemin: Path) -> None:
+    """Copie par l'API de sauvegarde SQLite : cohérente en WAL, et la
+    destination (fichier et journal) est réécrite page par page."""
+    source = sqlite3.connect(str(source_chemin), timeout=30)
+    try:
+        destination = sqlite3.connect(str(destination_chemin), timeout=30)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+    finally:
+        source.close()
+
+
+def restaurer(url: str, sauvegarde: Path) -> None:
+    """Remet la base dans l'état de `sauvegarde` (migration en échec) : elle
+    redevient pas à jour, donc les services n'écrivent rien et l'api ne
+    redémarre pas dessus."""
+    base = chemin_base_sqlite(url)
+    _copier_sqlite(sauvegarde, base)
+    logger.warning("Base restaurée depuis %s", sauvegarde)
 
 
 # -- garde des services et jobs

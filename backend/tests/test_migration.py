@@ -266,12 +266,60 @@ def test_migration_qui_perd_des_lignes_refusee(monkeypatch, tmp_path, caplog, re
     repository = Repository(_url(chemin))
     _peupler(repository.engine)
     repository.engine.dispose()
-    revision_suivante('    op.execute("DELETE FROM chevaux WHERE id = 2")')
+    avant = _compter(chemin)
+    head = revision_suivante('    op.execute("DELETE FROM chevaux WHERE id = 2")')
 
     code, lancements = _demarrer(monkeypatch, chemin)
 
     assert (code, lancements) == (1, 0)
     assert "Lignes perdues" in caplog.text
+    # Base restaurée depuis la sauvegarde : les services la voient pas à jour
+    # et n'écrivent rien, l'api ne démarre pas au redémarrage suivant.
+    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _compter(chemin) == avant
+    assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
+    assert any(r.levelname == "WARNING" and "restaurée" in r.getMessage() for r in caplog.records)
+
+    assert _demarrer(monkeypatch, chemin) == (1, 0)
+    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _compter(chemin) == avant
+
+
+def test_base_pas_a_head_apres_migration_restauree(monkeypatch, tmp_path, caplog, revision_suivante):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    repository = Repository(_url(chemin))
+    _peupler(repository.engine)
+    repository.engine.dispose()
+    avant = _compter(chemin)
+    revision_suivante('    op.create_table("table_test", sa.Column("id", sa.Integer, primary_key=True))')
+    monkeypatch.setattr(demarrer_api.migration, "revision_a_jour", lambda _engine: False)
+
+    assert _demarrer(monkeypatch, chemin) == (1, 0)
+
+    assert "après la migration" in caplog.text
+    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _compter(chemin) == avant
+
+
+def test_ancien_format_en_echec_restaure_la_base_d_avant(monkeypatch, tmp_path, caplog):
+    chemin = tmp_path / "hippique.db"
+    _base_ancien_format(chemin)
+    avant = _compter(chemin)
+
+    def upgrade_en_panne(*_a, **_k):
+        raise RuntimeError("panne de migration")
+
+    monkeypatch.setattr(demarrer_api.command, "upgrade", upgrade_en_panne)
+
+    assert _demarrer(monkeypatch, chemin) == (1, 0)
+
+    # Ni estampille ni colonnes ajoutées par _migrate : la base d'avant.
+    assert _revision(chemin) is None
+    engine = create_engine(_url(chemin))
+    assert "cote_reference_le" not in {c["name"] for c in inspect(engine).get_columns("participations")}
+    engine.dispose()
+    assert _compter(chemin) == avant
 
 
 def test_echec_repris_au_redemarrage_garde_la_premiere_sauvegarde(monkeypatch, tmp_path, revision_suivante):
@@ -301,6 +349,32 @@ def test_quatrieme_sauvegarde_supprime_la_plus_ancienne(tmp_path):
 
     assert _bak(chemin) == ["hippique.db.avant-r2.bak", "hippique.db.avant-r3.bak", "hippique.db.avant-r4.bak"]
     assert nouvelle.read_bytes() and _revision(nouvelle) == migration.revision_head()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_rotation_garde_la_sauvegarde_du_jour_meme_si_une_ancienne_est_datee_du_futur(tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    futur = time.time() + 3600
+    for i, revision in enumerate(("r1", "r2", "r3")):
+        ancienne = tmp_path / f"hippique.db.avant-{revision}.bak"
+        ancienne.write_bytes(b"x")
+        os.utime(ancienne, (futur + i, futur + i))
+
+    nouvelle = migration.sauvegarder(_url(chemin), "r4")
+
+    assert nouvelle.exists()
+    assert len(_bak(chemin)) == migration.NB_SAUVEGARDES
+
+
+def test_temporaire_laisse_par_une_sauvegarde_tuee_remplace(tmp_path):
+    chemin = tmp_path / "hippique.db"
+    creer_base_migree(chemin)
+    (tmp_path / "hippique.db.avant-r1.bak.tmp").write_bytes(b"copie interrompue")
+
+    nouvelle = migration.sauvegarder(_url(chemin), "r1")
+
+    assert _revision(nouvelle) == migration.revision_head()
     assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -499,6 +573,57 @@ def test_scheduler_n_ecrit_rien_tant_que_la_base_n_est_pas_a_jour(base_pas_a_jou
     assert len(attentes) == 3
     assert migration.compter_lignes(base_pas_a_jour.engine) == avant
     assert sum(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records) == 3
+
+
+def test_scheduler_reverifie_la_base_a_chaque_tour(tmp_path, monkeypatch, caplog):
+    from app.jobs import scheduler
+
+    repository = repository_migre(tmp_path / "hippique.db")
+    travaux = []
+
+    def ingestion_au_demarrage(repo, _jour):
+        travaux.append("run")
+        # Entre deux tours, la base cesse d'être à head (sauvegarde restaurée,
+        # image plus récente...) : le tour suivant ne doit rien écrire.
+        with repo.engine.begin() as conn:
+            conn.execute(text("UPDATE alembic_version SET version_num = '9999_futur'"))
+
+    monkeypatch.setattr(scheduler, "run", ingestion_au_demarrage)
+    monkeypatch.setattr(scheduler, "rafraichir_terrains_du_jour", lambda *a: travaux.append("terrains"))
+    monkeypatch.setattr(scheduler, "predire_courses_a_venir", lambda *a: travaux.append("pronostics"))
+    monkeypatch.setattr(scheduler, "Repository", lambda: repository)
+
+    def fin(_delai):
+        raise FinDeTest
+
+    monkeypatch.setattr(scheduler.time, "sleep", fin)
+
+    with pytest.raises(FinDeTest):
+        scheduler.main(attendre=fin)
+
+    repository.engine.dispose()
+    assert travaux == ["run"]
+    assert any(r.levelname == "ERROR" and "aucune écriture" in r.getMessage() for r in caplog.records)
+
+
+def test_revision_illisible_signalee_sans_arreter_la_boucle(tmp_path, caplog, monkeypatch):
+    from app.jobs import cotes_instantanees
+
+    repository = repository_migre(tmp_path / "hippique.db")
+    with repository.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE alembic_version RENAME TO alembic_version_ancienne"))
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32))"))
+        conn.execute(text(f"INSERT INTO alembic_version VALUES ('{migration.REVISION_BASELINE}'), ('9999_futur')"))
+    monkeypatch.setattr(cotes_instantanees, "prendre_instantanes", _interdit)
+    attentes = []
+
+    assert not migration.base_a_jour_sinon_signaler(repository)
+    cotes_instantanees.boucle(repository, passages=2, horloge=lambda: datetime(2026, 11, 14, 12, 0),
+                              attendre=attentes.append)
+
+    repository.engine.dispose()
+    assert len(attentes) == 2
+    assert any(r.levelname == "ERROR" and "illisible" in r.getMessage() for r in caplog.records)
 
 
 def test_rebuild_attend_au_lieu_de_sortir_en_erreur(base_pas_a_jour, monkeypatch):
@@ -711,7 +836,10 @@ def test_sites_d_appel_de_repository_enumeres():
             arbre = ast.parse(fichier.read_text(encoding="utf-8"))
             n = sum(
                 1 for noeud in ast.walk(arbre)
-                if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name) and noeud.func.id == "Repository"
+                if isinstance(noeud, ast.Call) and (
+                    (isinstance(noeud.func, ast.Name) and noeud.func.id == "Repository")
+                    or (isinstance(noeud.func, ast.Attribute) and noeud.func.attr == "Repository")
+                )
             )
             if n:
                 trouves[fichier.relative_to(BACKEND).as_posix()] = n

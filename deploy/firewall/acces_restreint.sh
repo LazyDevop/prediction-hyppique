@@ -77,13 +77,14 @@ ipv4_valide() {
   adresse="${entree%%/*}"
   if [[ "$entree" == */* ]]; then
     prefixe="${entree#*/}"
-    [[ "$prefixe" =~ ^[0-9]{1,2}$ ]] || return 1
-    (( 10#$prefixe >= 1 && 10#$prefixe <= 32 )) || return 1
+    [[ "$prefixe" =~ ^([1-9]|[12][0-9]|3[0-2])$ ]] || return 1
   fi
   [[ "$adresse" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
   IFS=. read -r -a octets <<< "$adresse"
   for octet in "${octets[@]}"; do
-    (( 10#$octet <= 255 )) || return 1
+    # Pas de zéro en tête : certains outils lisent « 010 » en octal.
+    [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+    (( octet <= 255 )) || return 1
   done
 }
 
@@ -109,7 +110,18 @@ fi
 # réutilise sans la vider).
 "$IPT" -w -N DOCKER-USER 2>/dev/null || true
 
-# 3. Nouvelle chaîne construite à côté (reste d'un échec précédent nettoyé).
+chaine_existe() {
+  "$IPT" -w -L "$1" -n >/dev/null 2>&1
+}
+
+# 3. Exécution précédente interrompue entre le retrait de l'ancienne chaîne
+# et le renommage : la chaîne NEW (et son saut) est alors le seul filtre.
+# On la renomme d'abord, pour ne jamais retirer le dernier saut.
+if chaine_existe "$NOUVELLE" && ! chaine_existe "$CHAINE"; then
+  "$IPT" -w -E "$NOUVELLE" "$CHAINE"
+fi
+
+# Nouvelle chaîne construite à côté (reste d'un échec précédent nettoyé).
 supprimer_chaine "$NOUVELLE"
 "$IPT" -w -N "$NOUVELLE"
 "$IPT" -w -A "$NOUVELLE" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
