@@ -31,7 +31,9 @@ ORDRE_HORIZONS = ("matin", "h60", "h30", "h15", "h10")
 STATUT_PUBLIE = "publie"
 STATUT_INDISPONIBLE = "indisponible"
 RAISON_PARTANTS_MANQUANTS = "partants_manquants"
-RAISONS_INDISPONIBLE = frozenset({RAISON_PARTANTS_MANQUANTS})
+# Aucune ligne de features jusqu'au départ (participations ou historique absents).
+RAISON_DONNEES_MANQUANTES = "donnees_manquantes"
+RAISONS_INDISPONIBLE = frozenset({RAISON_PARTANTS_MANQUANTS, RAISON_DONNEES_MANQUANTES})
 VERSION_INCONNUE = "inconnue"
 
 
@@ -518,8 +520,13 @@ class Repository:
             session.add(run)
             try:
                 session.commit()
-            except IntegrityError:
+            except IntegrityError as erreur:
                 session.rollback()
+                # Seul le conflit d'unicité veut dire « déjà écrit » ; une
+                # autre contrainte violée est une vraie erreur d'écriture.
+                message = str(erreur.orig).lower()
+                if "unique" not in message and "duplicate key" not in message:
+                    raise
                 return None
             return run.id
 

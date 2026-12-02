@@ -45,7 +45,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 from app.data.migration import base_a_jour_sinon_signaler
-from app.data.repository import RAISON_PARTANTS_MANQUANTS, Repository, version_modele
+from app.data.repository import RAISON_DONNEES_MANQUANTES, RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
 from app.jobs.build_features import lire_courses_du_jour, lire_jours
 from app.jobs.cotes_instantanees import tolerance
@@ -67,6 +67,10 @@ PARIS = ZoneInfo("Europe/Paris")
 FUSEAU_HORLOGE: Optional[tzinfo] = None
 # Codes de raison d'un pronostic indisponible.
 RAISON_SANS_PARTANT = RAISON_PARTANTS_MANQUANTS
+# Course jamais calculable : retentée à chaque passe, puis marquée
+# indisponible à la dernière passe avant le départ (plus large que deux
+# passes, POLL_SECONDS valant au plus 60 s).
+DELAI_DERNIERE_PASSE = timedelta(minutes=2)
 
 
 def _env_nombre(nom: str, defaut: float, borne_min: float, borne_max: float) -> float:
@@ -195,13 +199,15 @@ def calculer(
     return chevaux, manques
 
 
-def _signaler_sans_partant(bilan: Bilan, etat: Etat, course: CourseRecord, horizon: str) -> None:
+def _signaler_sans_partant(bilan: Bilan, etat: Etat, course: CourseRecord, horizon: str,
+                           raison: str = RAISON_SANS_PARTANT) -> None:
     cle = (course.course_id, f"{horizon}:sans_partant")
     if cle in etat.manques_signales:
         return
     etat.manques_signales.add(cle)
     bilan.sans_partant += 1
-    logger.warning("Pronostic %s de la course %s impossible : aucun partant restant", horizon, course.course_id)
+    motif = "aucun partant restant" if raison == RAISON_SANS_PARTANT else "données manquantes jusqu'au départ"
+    logger.warning("Pronostic %s de la course %s impossible : %s", horizon, course.course_id, motif)
 
 
 def _signaler_non_calculable(etat: Etat, course: CourseRecord, horizon: str) -> None:
@@ -265,8 +271,11 @@ def passage(
     # de publication sous une version inconnue.
     modele_version = version_modele(parametres_base)
     if modele_version is None:
-        logger.error("Modèle ML sans version (sha256 du modèle, des paramètres ou du rapport absent) : "
-                     "passe ignorée, aucun pronostic écrit")
+        cle = (0, "modele_sans_version")
+        if cle not in etat.manques_signales:
+            etat.manques_signales.add(cle)
+            logger.error("Modèle ML sans version (sha256 du modèle, des paramètres ou du rapport absent) : "
+                         "aucun pronostic écrit tant qu'il n'est pas remplacé")
         return bilan
     for course, depart in lire_courses_du_jour(repository, etat.jour):
         if maintenant >= depart:
@@ -284,6 +293,8 @@ def passage(
                     effectifs = [p for p in effectifs if p.num_pmu not in non_partants]
                     cotes = {num: cote for num, (_, cote, _) in instantane.items()}
                     utilises = [instantane[p.num_pmu][2] for p in effectifs if p.num_pmu in instantane]
+                    # Tous non partants : l'instantané a quand même été lu.
+                    utilises = utilises or [pris for (_, _, pris) in instantane.values()]
                     donnees_le = max(utilises) if utilises else None
                     parametres["instantane_pris_le"] = donnees_le.isoformat() if donnees_le else None
                     parametres["non_partants"] = non_partants
@@ -293,14 +304,17 @@ def passage(
                     logger.warning("Pronostic %s de la course %s non publié : départ atteint", horizon, course.course_id)
                     break
                 if resultat is None:
+                    raison = RAISON_SANS_PARTANT
                     if not course.partants or effectifs:
                         # Partants pas encore ingérés (ou aucune ligne de
-                        # features) : transitoire, rien n'est écrit, la
-                        # course est retentée à la passe suivante.
-                        _signaler_non_calculable(etat, course, horizon)
-                        continue
+                        # features) : souvent transitoire, la course est
+                        # retentée ; à la dernière passe, elle est marquée.
+                        if depart - cree_le > DELAI_DERNIERE_PASSE:
+                            _signaler_non_calculable(etat, course, horizon)
+                            continue
+                        raison = RAISON_DONNEES_MANQUANTES
                     run_id = repository.enregistrer_pronostic_indisponible(
-                        course.course_id, horizon, cree_le, modele_version, RAISON_SANS_PARTANT,
+                        course.course_id, horizon, cree_le, modele_version, raison,
                         donnees_le=donnees_le, parametres=parametres,
                     )
                     if run_id is None:
@@ -308,7 +322,7 @@ def passage(
                         logger.info("Pronostic %s de la course %s déjà écrit (version %s)",
                                     horizon, course.course_id, modele_version)
                     else:
-                        _signaler_sans_partant(bilan, etat, course, horizon)
+                        _signaler_sans_partant(bilan, etat, course, horizon, raison)
                     continue
                 chevaux, manques = resultat
                 run_id = repository.enregistrer_pronostic_ml(

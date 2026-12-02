@@ -694,7 +694,8 @@ def test_ecriture_refusee_comptee_deja_publie(repo, modele, etat, monkeypatch):
     assert len(runs(repo)) == 1
 
 
-def test_course_sans_partant_restant_signalee_une_fois(repo, modele, etat):
+def test_course_sans_partant_restant_signalee_une_fois(repo, etat):
+    modele = ModeleUniforme()
     cid = course_du_jour(repo, noms=NOMS[:2])
     instantane(repo, cid, 30, {1: 3.0, 2: 4.0}, statuts={1: "NON_PARTANT", 2: "NON_PARTANT"})
     maintenant = datetime(2026, 11, 14, 14, 31)
@@ -705,6 +706,8 @@ def test_course_sans_partant_restant_signalee_une_fois(repo, modele, etat):
     publies = runs(repo, cid)
     assert [(r["horizon"], r["statut"]) for r in publies] == [("matin", "publie"), ("h30", "indisponible")]
     assert publies[1]["raison_indisponible"] == "partants_manquants" and publies[1]["chevaux"] == {}
+    # L'instantané a bien été lu : sa date reste la date des données.
+    assert publies[1]["donnees_le"] == datetime(2026, 11, 14, 12, 0)
     # Tous non partants en base aussi : matin indisponible, signalé une fois.
     autre = ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT")],
                            heure_depart=datetime(2026, 11, 14, 16, 0))
@@ -735,6 +738,14 @@ def test_course_sans_heure_de_depart_ignoree(repo, modele, etat):
     assert build_features.lire_courses_du_jour(repo, JOUR) == []
     bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H)
     assert (bilan.publies, bilan.erreurs) == (0, 0) and runs(repo) == []
+
+
+def test_violation_autre_que_l_unicite_remonte(repo):
+    cid = course_du_jour(repo)
+    run = PredictionRun(course_id=cid, cree_le=MATIN_7H, variante="ml", horizon="matin",
+                        modele_version=VERSION_A, statut="faux", degradee=False, manques="[]", chevaux=[])
+    with pytest.raises(IntegrityError):
+        repo._inserer_run_ml(run)
 
 
 def test_runs_ml_hors_du_tableau_de_bord(repo, modele, etat):
@@ -769,11 +780,35 @@ class ModeleSansVersion(ModeleUniforme):
 
 def test_jamais_de_publication_sans_version(repo, etat, caplog):
     course_du_jour(repo)
+    modele = ModeleSansVersion()
     with caplog.at_level("ERROR"):
-        bilan = pronostics_ml.passage(repo, ModeleSansVersion(), etat, MATIN_7H)
-    assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (0, 0, 0)
+        for seconde in (0, 30, 60):
+            bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H + timedelta(seconds=seconde))
+            assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (0, 0, 0)
     assert runs(repo) == []
-    assert any("sans version" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
+    # Une seule erreur par chargement du modèle, pas une toutes les 30 s.
+    assert sum("sans version" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records) == 1
+
+
+def test_course_jamais_calculable_indisponible_a_la_derniere_passe(repo, etat, monkeypatch):
+    cid = course_du_jour(repo)  # départ 15 h
+    original = build_features.lire_courses_du_jour
+
+    def sans_participation(repository, jour):
+        courses = original(repository, jour)
+        for course, _ in courses:
+            course.partants = []
+        return courses
+
+    monkeypatch.setattr(pronostics_ml, "lire_courses_du_jour", sans_participation)
+    modele = ModeleUniforme()
+    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 55)).publies == 0
+    assert runs(repo) == []
+
+    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 59))
+
+    assert [(r["horizon"], r["statut"], r["raison_indisponible"]) for r in runs(repo, cid)] == [
+        ("matin", "indisponible", "donnees_manquantes")]
 
 
 def test_course_sans_participation_rien_ecrit_et_retentee(repo, etat, monkeypatch, caplog):
@@ -834,6 +869,22 @@ HEURES_UTC_ET_PROGRAMMES = [
     (datetime(2026, 10, 25, 6, 0), date(2026, 10, 25)),
     (datetime(2026, 3, 28, 23, 30), date(2026, 3, 28)),
 ]
+
+
+class _HeureSystemeUtc(datetime):
+    """Heure naïve dont le fuseau du système est UTC (conteneur), sans
+    dépendre de time.tzset, absent sous Windows."""
+
+    def astimezone(self, tz=None):
+        if tz is None and self.tzinfo is None:
+            return datetime(*self.timetuple()[:6], self.microsecond, tzinfo=timezone.utc)
+        return super().astimezone(tz)
+
+
+@pytest.mark.parametrize("utc, attendu", HEURES_UTC_ET_PROGRAMMES)
+def test_jour_programme_horloge_du_systeme_sur_toute_plateforme(monkeypatch, utc, attendu):
+    monkeypatch.setattr(pronostics_ml, "FUSEAU_HORLOGE", None)
+    assert pronostics_ml.jour_programme(_HeureSystemeUtc(*utc.timetuple()[:6]), 7) == attendu
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset indisponible (Windows)")

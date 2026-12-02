@@ -31,6 +31,7 @@ context:
 |----------|--------------|---------------------------|----------------|
 | Normal publish | race computable | `publie` row with version, `donnees_le`, `en_evaluation=1`, chevaux | N/A |
 | No runner left | `calculer` → None (matin or horizon) | one `indisponible` row, `raison_indisponible='partants_manquants'`, no chevaux; not retried for that version | logged once |
+| Never computable | runners left but no feature rows (or no participations) until the start | retried every pass; at the last pass before the start (≤ 2 min), one `indisponible` row, `raison_indisponible='donnees_manquantes'` | logged once |
 | Same version again | row exists for (course, horizon, version) | insert refused, existing row untouched | counted as already published |
 | New model version | row exists under older version | new row inserted, both coexist; job publishes again for the current version | N/A |
 | Missed snapshot | horizon passed without snapshot | no row | logged (existing) |
@@ -67,7 +68,24 @@ context:
 - Given an existing production-like DB, when the API or job starts, then migration is idempotent (second start changes nothing) and existing rows keep their chevaux.
 - Given the job publishes, then each new `ml` row has a non-null `modele_version` equal for all rows of one model load.
 
+
+### Review Findings
+
+Code review of commit 066fe40, 2026-12-02. The Alembic revision deferred to 7.1 is in 3810eb5 (columns, `ck_prediction_runs_statut`, partial unique index with both `*_where`, concordance test).
+
+- [x] [Review][Decision] A race that cannot be computed sometimes leaves no trace — resolved 2026-12-02 (owner, option 1): new declared reason `donnees_manquantes`, written at the last pass before the start (`DELAI_DERNIERE_PASSE` = 2 min); matrix row added. with runners left but no feature rows (or no participations), `calculer` returns None and nothing is written: the race is retried every pass until its start and logged once. Only `partants_manquants` (all runners withdrawn) writes an `indisponible` row. Contradicts the matrix row "calculer → None → one `indisponible` row" and the epic ("a race that could not be computed gets an `indisponible` row with a declared reason code"). [backend/app/jobs/pronostics_ml.py:295-301]
+- [x] [Review][Patch] `indisponible` horizon row loses its data time when every runner is NON_PARTANT: `donnees_le` is None although the snapshot was read; use the latest `pris_le` of the snapshot [backend/app/jobs/pronostics_ml.py:286-287]
+- [x] [Review][Patch] `_inserer_run_ml` treats every `IntegrityError` (CHECK, NOT NULL, FK) as "already published"; only the unique-index conflict means that [backend/app/data/repository.py:517-523]
+- [x] [Review][Patch] A model without a version logs an ERROR on every pass (every 30 s) all day; log once per model load [backend/app/jobs/pronostics_ml.py:267-270]
+- [x] [Review][Patch] Production clock branch of `heure_paris` (`FUSEAU_HORLOGE = None`) is tested only where `time.tzset` exists, so never on the Windows dev machine; test it without `tzset` [backend/tests/test_pronostics_ml.py:839]
+- [x] [Review][Patch] `arrivees_manquantes` status filter not proven: the test's race has an arrival, so it returns 0 whatever the filter; add a race with only an `indisponible` row and no arrival [backend/tests/test_bilan_pronostics.py:164]
+- [x] [Review][Defer] PostgreSQL roles/RLS (only `role_pronostics` inserts `ml` rows, no UPDATE/DELETE) not implemented; insert-only enforced by `Repository` and tests only (ORM `delete-orphan` cascade still possible) — story 7.2 [backend/app/data/models.py] — deferred, pre-existing
+- [x] [Review][Defer] The version covers the three artifact sha256 only: a fix in inference/combination code with unchanged artifacts keeps the same version, so its recompute is refused by the unique index [backend/app/data/repository.py:38-48] — deferred, pre-existing
+- [x] [Review][Defer] No database rule ties `raison_indisponible` to `statut` (required when `indisponible`, null when `publie`, declared codes only); enforced in Python [backend/app/data/models.py:161-162] — deferred, pre-existing
+
 ## Spec Change Log
+
+- Review 2 (2026-12-02, owner decision A1): matrix row "Never computable" added — a race with runners but no feature rows is marked `indisponible` (`donnees_manquantes`) at the last pass before its start instead of leaving no trace.
 
 - Review 1 (2026-11-30): reviewers found the version ignored `params_sha256` (a params-only correction would keep the same version and never republish) and that a job fallback to `inconnue` collides with backfilled rows. Amended Design Notes (version formula, no publish under `inconnue`). Applied as a patch on the existing code, no re-derivation: the rest of the implementation was sound. KEEP: migration in `_migrate`, `horizons_publies` by version, route fallback to latest `publie`, bilan filters, DST tests.
 

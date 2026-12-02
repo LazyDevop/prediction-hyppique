@@ -170,6 +170,12 @@ def test_indisponible_ignore(repo):
     assert bp.arrivees_manquantes(repo, JOUR) == 0
 
 
+def test_course_seulement_indisponible_sans_arrivee_n_attend_pas(repo):
+    cid = course(repo)  # aucune arrivée
+    repo.enregistrer_pronostic_indisponible(cid, "h10", datetime(2026, 11, 15, 11), "v1", "partants_manquants")
+    assert bp.arrivees_manquantes(repo, JOUR) == 0
+
+
 def test_une_ligne_par_horizon_la_plus_recente(repo):
     cid = course(repo, rangs={1: 1})
     instantane(repo, cid, 10, COTES)
