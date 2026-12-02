@@ -346,6 +346,19 @@ def test_palier_en_vigueur_journalise_au_demarrage(monkeypatch, caplog):
     assert any("expert" in r.getMessage() and deps_droits.NOM_VARIABLE in r.getMessage() for r in caplog.records)
 
 
+def test_palier_en_vigueur_visible_dans_un_processus_neuf(tmp_path):
+    # uvicorn est lancé par os.execv : processus neuf, sans la config de
+    # journalisation du script de démarrage.
+    env = {k: v for k, v in os.environ.items() if k not in (deps_droits.NOM_VARIABLE, "APP_ENV", "ACCES_RESTREINT_SECRET")}
+    env["DATABASE_URL"] = f"sqlite:///{tmp_path / 'b.db'}"
+    sortie = subprocess.run(
+        [sys.executable, "-c", "import app.main"],
+        cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert sortie.returncode == 0, sortie.stderr
+    assert "Palier en vigueur pour tous les appelants : expert" in sortie.stderr
+
+
 def test_palier_lu_au_demarrage_seulement(repo, monkeypatch):
     palier(monkeypatch, "gratuit")
     course_id = creer_course(repo)

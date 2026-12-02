@@ -4,6 +4,7 @@ existants (courses, chevaux, analyse) sans préfixe de chemin : le
 `postman_collection.json` et le mode de repli vision pointent vers des
 chemins nus (`/courses`, `/analyse`, `/extraction/*`)."""
 
+import logging
 import os
 
 from fastapi import FastAPI
@@ -16,6 +17,12 @@ from app.api.routes_chevaux import router as routes_chevaux_router
 from app.api.routes_courses import router as routes_courses_router
 from app.api.routes_dashboard import router as routes_dashboard_router
 from app.api.routes_pronostics import router as routes_pronostics_router
+
+# uvicorn est lancé par os.execv (scripts/demarrer_api.py) : processus neuf
+# où seuls les loggers d'uvicorn sont configurés. Sans ceci, les INFO de
+# l'application (palier en vigueur, etc.) sont filtrés. Sans effet si la
+# racine a déjà un gestionnaire.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 # Story 11.2 : PALIER_PAR_DEFAUT inconnu = refus de démarrer (RuntimeError
 # qui nomme la variable, jamais la valeur).
