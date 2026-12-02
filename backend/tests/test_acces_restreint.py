@@ -112,6 +112,19 @@ def test_absent_ou_faux_401_jamais_500(client, headers):
     _refus(client.post("/pronostics", headers=headers, json={}))
 
 
+def test_basic_mot_de_passe_contenant_deux_points():
+    secret = "avec:deux:points-assez-long"
+    client = TestClient(_app(secret=secret))
+    assert client.get("/dashboard/data", headers={"Authorization": _basic("x", secret)}).status_code == 200
+
+
+def test_authorization_en_double_seul_le_premier_compte(client):
+    bon = ("authorization", f"Bearer {SECRET}")
+    mauvais = ("authorization", "Bearer mauvais")
+    assert client.get("/dashboard/data", headers=[bon, mauvais]).status_code == 200
+    _refus(client.get("/dashboard/data", headers=[mauvais, bon]))
+
+
 def test_route_inconnue_aussi_refusee(client):
     _refus(client.get("/docs"))
     _refus(client.get("/openapi.json"))
@@ -183,9 +196,9 @@ def test_secret_avec_retour_chariot_windows_fonctionne():
 
 def test_secret_court_en_production_refuse():
     with pytest.raises(RuntimeError) as erreur:
-        _app(secret="court", app_env="production")
+        _app(secret="zq7x", app_env="production")
     assert "ACCES_RESTREINT_SECRET" in str(erreur.value)
-    assert "court" not in str(erreur.value).replace("trop court", "")
+    assert "zq7x" not in str(erreur.value)
 
 
 def test_secret_court_hors_production_accepte():
@@ -248,6 +261,9 @@ _SCRIPT_CABLAGE = textwrap.dedent("""
     print(client.get("/dashboard/data", headers={"Authorization": "Bearer " + secret}).status_code)
     print(client.get("/health").status_code)
     print(preflight.status_code)
+    print(client.head("/health").status_code)
+    refus = client.get("/dashboard/data", headers={"Origin": "http://localhost:5000"})
+    print(refus.status_code, "access-control-allow-origin" in refus.headers)
 """)
 
 
@@ -268,9 +284,12 @@ def test_app_main_cablage_reel_avec_secret(tmp_path):
         capture_output=True, text=True, timeout=120,
     )
     assert resultat.returncode == 0, resultat.stderr[-2000:]
-    sans, avec, health, preflight = resultat.stdout.split()
-    assert (sans, avec, health) == ("401", "200", "200")
-    assert preflight != "401"
+    sans, avec, health, preflight, head, refus, cors_sur_refus = resultat.stdout.split()
+    assert (sans, avec, health, head) == ("401", "200", "200", "200")
+    assert preflight == "200"
+    # Verrou à l'intérieur de CORS : un client web d'une autre origine lit le
+    # 401 au lieu d'une erreur CORS opaque.
+    assert (refus, cors_sur_refus) == ("401", "True")
     assert SECRET not in resultat.stderr
 
 
@@ -306,6 +325,7 @@ case "$op" in
   -A) existe "$ch" || exit 1; echo "$ch$T$*" >> "$ST" ;;
   -I) existe "$ch" || exit 1; shift; { echo "$ch$T$*"; cat "$ST"; } > "$ST.t"; mv "$ST.t" "$ST" ;;
   -C) grep -qxF "$ch$T$*" "$ST" ;;
+  -L) existe "$ch" ;;
   -D) grep -qxF "$ch$T$*" "$ST" || exit 1
       awk -v l="$ch$T$*" '!fait && $0 == l { fait = 1; next } { print }' "$ST" > "$ST.t"; mv "$ST.t" "$ST" ;;
   -E) nouveau="$1"; existe "$ch" || exit 1
@@ -326,6 +346,7 @@ def pare_feu(tmp_path):
     for nom in ("acces_restreint.sh", "ips_autorisees.conf"):
         (tmp_path / nom).write_bytes((FIREWALL / nom).read_bytes())
     (tmp_path / "faux_iptables.sh").write_bytes(_FAUX_IPTABLES.encode())
+    (tmp_path / "faux_iptables.sh").chmod(0o755)
 
     def lancer(*arguments: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -374,7 +395,8 @@ def test_pare_feu_liste_vide_refusee(pare_feu):
 
 
 @pytestmark_firewall
-@pytest.mark.parametrize("entree", ["999.1.1.1", "10.0.0.0/0", "10.0.0.0/33", "1.2.3", "pas-une-ip", "1.2.3.4/abc"])
+@pytest.mark.parametrize("entree", ["999.1.1.1", "10.0.0.0/0", "10.0.0.0/33", "1.2.3", "pas-une-ip", "1.2.3.4/abc",
+                                    "010.0.0.1", "10.0.0.01", "10.0.0.0/08"])
 def test_pare_feu_entree_invalide_aucun_appel(pare_feu, entree):
     # Une chaîne en place ne doit pas être vidée par une liste fautive.
     (pare_feu.dossier / "ok.conf").write_text("203.0.113.10\n")
@@ -413,6 +435,32 @@ def test_pare_feu_liste_valide_puis_idempotent(pare_feu):
     insertion = next(i for i, a in enumerate(second) if a.startswith("-w -I DOCKER-USER") and a.endswith("ACCES_RESTREINT_NEW"))
     retrait = next(i for i, a in enumerate(second) if a.startswith("-w -D DOCKER-USER") and a.endswith("-j ACCES_RESTREINT"))
     assert insertion < retrait
+
+
+@pytestmark_firewall
+def test_pare_feu_reprise_apres_renommage_en_echec_toujours_filtre(pare_feu):
+    (pare_feu.dossier / "ips.conf").write_text("203.0.113.10\n")
+    assert pare_feu("ips.conf").returncode == 0
+    # Exécution précédente interrompue entre le retrait de l'ancienne chaîne
+    # et le renommage : seul le saut vers ACCES_RESTREINT_NEW filtre le port.
+    subprocess.run([BASH, "faux_iptables.sh", "-w", "-E", "ACCES_RESTREINT", "ACCES_RESTREINT_NEW"],
+                   cwd=pare_feu.dossier, check=True)
+    assert pare_feu.chaines() >= {"ACCES_RESTREINT_NEW"} and "ACCES_RESTREINT" not in pare_feu.chaines()
+    debut = len(pare_feu.appels())
+
+    assert pare_feu("ips.conf").returncode == 0
+
+    # Jamais aucun saut dans DOCKER-USER : rejouer les appels sur les sauts.
+    sauts = 1
+    for appel in pare_feu.appels()[debut:]:
+        if appel.startswith("-w -I DOCKER-USER"):
+            sauts += 1
+        elif appel.startswith("-w -D DOCKER-USER"):
+            sauts -= 1
+            assert sauts >= 1, appel
+    saut = "-p tcp -m conntrack --ctstate DNAT --ctorigdstport 8000 --ctdir ORIGINAL -j ACCES_RESTREINT"
+    assert pare_feu.regles("DOCKER-USER") == [saut]
+    assert "ACCES_RESTREINT_NEW" not in pare_feu.chaines()
 
 
 @pytestmark_firewall

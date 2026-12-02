@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 
 import '../../engine/constants.dart';
 import '../../models/course_summary.dart';
@@ -61,15 +61,16 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi, PronosticPu
   /// et alors aucun en-tête `Authorization` n'est envoyé.
   static const defaultAccesRestreintSecret = String.fromEnvironment('ACCES_RESTREINT_SECRET');
 
-  /// En release (`kReleaseMode`, défaut de [releaseMode]), le secret est
-  /// toujours ignoré, même s'il a été passé par erreur au build : aucun
+  /// Hors debug (release et profile : `!kDebugMode`, défaut de
+  /// [releaseMode]), le secret est toujours ignoré, même s'il a été passé
+  /// par erreur au build : aucun
   /// en-tête n'est envoyé et rien n'est journalisé. [releaseMode] n'existe
   /// que pour que les tests (toujours en debug) couvrent ce cas.
   /// [adaptateur] : transport HTTP de test, sans appel réseau.
   ApiClient({
     String baseUrl = defaultBaseUrl,
     String accesRestreintSecret = defaultAccesRestreintSecret,
-    bool releaseMode = kReleaseMode,
+    bool releaseMode = !kDebugMode,
     HttpClientAdapter? adaptateur,
   }) : _dio = Dio(BaseOptions(
           baseUrl: baseUrl,

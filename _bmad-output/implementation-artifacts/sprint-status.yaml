@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 12:00
-last_updated: 12-01-2026 18:30
+last_updated: 12-02-2026 10:00
 project: prediction-hyppique
 project_key: NOKEY
 tracking_system: file-system
@@ -82,14 +82,14 @@ development_status:
   epic-6-retrospective: optional
 
   epic-7: in-progress
-  7-1-mises-à-jour-du-serveur-sans-perte-de-données-alembic: review  # revue du 2026-12-01 : 9 correctifs et 1 décision ouverts (spec-7-1, Review Findings)
+  7-1-mises-à-jour-du-serveur-sans-perte-de-données-alembic: done  # revue du 2026-12-01 : 9 correctifs appliqués, AC1 vérifié sur une copie de production, 5 points reportés (deferred-work.md)
   7-2-passer-de-sqlite-à-postgresql: backlog
   7-3-https-et-origines-autorisées: backlog
   7-4-limitation-du-débit: backlog
   7-5-aucun-secret-dans-les-binaires: backlog
   7-6-web-app-compagnon-en-production: backlog
   7-7-publication-sur-le-play-store: backlog
-  7-8-fermer-l-api-déployée-en-attendant-les-comptes: review
+  7-8-fermer-l-api-déployée-en-attendant-les-comptes: done  # revue du 2026-12-02 : 10 correctifs appliqués, AC3 (test VPS) reporté à 7.3
   7-9-exposer-la-version-des-conditions-en-vigueur-cgu_version: backlog
   7-10-écrivain-du-journal-d-audit: backlog
   epic-7-retrospective: optional

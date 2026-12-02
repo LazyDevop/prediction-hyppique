@@ -18,7 +18,7 @@ couches indépendantes, chacune suffisante à elle seule :
    vrais pré-vols CORS (`OPTIONS` avec `Origin` et
    `Access-Control-Request-Method`) sont exemptés. Refus : `401` sans corps
    avec `WWW-Authenticate: Basic realm="prediction-hyppique"` (WebSocket :
-   fermeture 1008).
+   poignée de main refusée, `403` sous uvicorn).
 
 Avec `APP_ENV=production` (ou `prod`, posé par `docker-compose.yml`),
 l'api **refuse de démarrer** si le secret est absent, fait moins de 16
@@ -86,9 +86,11 @@ Garder une copie du secret dans un gestionnaire de mots de passe.
    sudo systemctl status acces-restreint.service
    ```
 
-   Le service (`Requires=`, `After=` et `PartOf=docker.service`) se relance
-   au boot et à chaque redémarrage de Docker ; son arrêt retire les règles
-   (`--retirer`).
+   Le service s'exécute **avant** Docker (`Before=docker.service`), au boot
+   et à chaque démarrage de Docker (`WantedBy=docker.service`) : les
+   conteneurs ne publient jamais le port 8000 sans filtre. Il ne retire
+   jamais les règles de lui-même (pas d'`ExecStop`) : seul
+   `acces_restreint.sh --retirer` les retire (section 7).
 
 3. Vérifier :
 
@@ -187,8 +189,9 @@ une **décision consignée** (date, auteur, justification). Lever la couche
 pare-feu :
 
 ```bash
-sudo systemctl disable --now acces-restreint   # ExecStop lance le script avec --retirer
-sudo iptables -S DOCKER-USER                   # plus aucun saut vers ACCES_RESTREINT
+sudo bash deploy/firewall/acces_restreint.sh --retirer   # retire saut et chaînes
+sudo systemctl disable --now acces-restreint             # ne les réapplique plus
+sudo iptables -S DOCKER-USER                             # plus aucun saut vers ACCES_RESTREINT
 ```
 
 La couche secret est remplacée par les contrôles par compte et palier

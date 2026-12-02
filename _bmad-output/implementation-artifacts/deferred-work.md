@@ -340,3 +340,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-courses-suivies-par-compte.md`
   summary: The local cache has no `onDowngrade` policy, so reinstalling an older build fails to open the cache and drops programme and history to "no cache".
   evidence: `DatabaseHelper.optionsOuverture` sets `onCreate`/`onUpgrade` only; true since version 2.
+
+## Deferred from: code review of spec-7-1-alembic.md (2026-12-01)
+
+- Row-loss check in `scripts/demarrer_api.py` refuses any future revision that deliberately drops, merges or deduplicates rows; add a per-revision allow-list when the first such revision is written.
+- On a database older than the dedup/rebuild steps, the last `Repository._migrate()` deletes duplicate or orphan rows, so startup is refused after the file was changed in place (backup kept, fail-safe); today's production already went through those steps.
+- `migration.sauvegarder` reuses an existing `.avant-<head>.bak` without checking it matches the current data (e.g. re-migration after restoring an older backup).
+- Startup on the ~1.9 GB database: no free-space margin for batch table rebuilds, no SIGTERM handling while `demarrer_api.py` is PID 1 before `execv`, no healthcheck `start_period`; address with the deployment runbook (7.3).
+- `migration.etat_base` treats any non-empty unversioned database as `ANCIEN_FORMAT`; a wrong `DATABASE_URL` pointing at another SQLite file would get `_migrate()` and a baseline stamp. Check for the expected tables first.
+
+## Deferred from: code review of spec-7-8-fermer-api-deployee.md (2026-12-01)
+
+- `deploy/firewall/acces_restreint.sh` never checks that `iptables` is the backend (legacy or nft) Docker uses; on a mismatch the rules land in a table published traffic never crosses and the script still reports success. Check it with the VPS verification (story 7.3).
+- Port 8000 is hard-coded in `acces_restreint.sh` and published separately in `docker-compose.yml`; a change to the compose mapping would silently stop the filtering.
+- `AccesRestreintMiddleware` leaves no trace of refused requests (no counter, no log line without the secret) and has no rate limiting; revisit with accounts (epic 8) or the reverse proxy (7.3).
+- Story 7.8 AC3: run the smoke procedure of `docs/acces-restreint.md` on the VPS (firewall layer installed, two runs leave one jump rule, 6 refused calls + `/health`) and record the outcome in `spec-7-8-fermer-api-deployee.md`. Owner decision 2026-12-02: done with the VPS deployment (story 7.3), once the owner has provided VPS access.

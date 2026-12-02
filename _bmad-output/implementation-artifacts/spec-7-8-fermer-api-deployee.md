@@ -74,6 +74,27 @@ context:
 - Given `bash -n deploy/firewall/acces_restreint.sh`, when run, then it passes; running the script twice leaves one jump rule only (documented, checked on the VPS by the owner).
 - Given the smoke procedure in `docs/acces-restreint.md`, when the owner runs it on the VPS, then the outcome is recorded in this spec's notes.
 
+### Review Findings
+
+Code review of commit 51977c0, 2026-12-01 (protection re-checked at HEAD: `installer_acces_restreint` still added before CORS in `backend/app/main.py`; the local production api answers 401 on `/courses`, 200 on `/health`).
+
+- [x] [Review][Defer] AC3 (VPS smoke test) not done while the spec says `done` — owner decision 2026-12-02 (option 1): story done, AC3 and the firewall check move to the VPS deployment (story 7.3); the owner will provide VPS access. Local production (Docker) checked for layer 2 only: `/courses` 401, `/health` 200. — deferred, awaiting VPS access
+- [x] [Review][Patch] systemd unit left port 8000 unfiltered after a Docker stop/start and at boot — owner decision 2026-12-02 (option 1): `Before=docker.service`, `WantedBy=multi-user.target docker.service`, no `Requires`/`PartOf`/`ExecStop`; rules removed only by `--retirer` (docs section 7). To confirm on the VPS (7.3). [deploy/firewall/acces-restreint.service]
+- [x] [Review][Decision] Hardenings beyond the frozen intent — accepted by the owner 2026-12-02 — refusal to start on a non-ASCII secret (any environment) or a production secret under 16 characters, `APP_ENV=prod` treated as production, `HEAD /health` exempt, port published as `0.0.0.0:8000:8000` (IPv4 only, so the api is no longer reachable over IPv6; reason: ip6tables not filtered). [backend/app/api/acces_restreint.py:113-140, docker-compose.yml:8]
+- [x] [Review][Patch] `HEAD /health` passes the lock but the route is GET-only, so it answers 405; the test only asserts `!= 401` [backend/app/main.py:52]
+- [x] [Review][Patch] Middleware order (lock inside CORS) is untested: swapping it keeps every test green, and a 401 to a cross-origin web client then carries no CORS header [backend/tests/test_acces_restreint.py]
+- [x] [Review][Patch] Recovery after a failed rename can open the port: if a previous run left only the jump to `ACCES_RESTREINT_NEW`, the next run deletes it before inserting a new one; rename the leftover chain first [deploy/firewall/acces_restreint.sh:113]
+- [x] [Review][Patch] Octets with leading zeros (`010.0.0.1`) pass validation; some parsers read them as octal [deploy/firewall/acces_restreint.sh:83-87]
+- [x] [Review][Patch] Fake iptables written mode 0644 then run as `./faux_iptables.sh`: firewall tests fail with "Permission denied" on Linux/macOS [backend/tests/test_acces_restreint.py:328]
+- [x] [Review][Patch] `.conf` and `.service` files under `deploy/firewall/` have no `eol=lf` (only `*.sh` does) while `core.autocrlf=true` [.gitattributes]
+- [x] [Review][Patch] Secret-not-in-message test uses the secret `"court"`, which is part of the error text ("trop court"); use a distinctive value [backend/tests/test_acces_restreint.py]
+- [x] [Review][Patch] Mobile sends the secret in profile builds (`kReleaseMode` is false there); the intent is dev builds only [mobile/lib/data/remote/api_client.dart:72]
+- [x] [Review][Patch] WebSocket refusal documented as close 1008, but a close before accept is a 403 handshake rejection on uvicorn (1008 only under TestClient); fix the docstring and the doc [backend/app/api/acces_restreint.py:12, docs/acces-restreint.md]
+- [x] [Review][Patch] Untested: Basic password containing `:`, duplicate `Authorization` headers (first one wins) [backend/tests/test_acces_restreint.py]
+- [x] [Review][Defer] Firewall script does not check that `iptables` uses the same backend (legacy/nft) as Docker; rules could land in a table Docker traffic never crosses [deploy/firewall/acces_restreint.sh:31] — deferred, pre-existing
+- [x] [Review][Defer] Port 8000 hard-coded in the script and in `docker-compose.yml`, nothing ties them [deploy/firewall/acces_restreint.sh:27] — deferred, pre-existing
+- [x] [Review][Defer] Refused requests leave no trace (no counter, no log line without the secret), no rate limiting [backend/app/api/acces_restreint.py:107] — deferred, pre-existing
+
 ## Design Notes
 
 Docker DNATs published ports before `DOCKER-USER`, so match on the original port of DNATed traffic only: `-m conntrack --ctstate DNAT --ctorigdstport 8000 --ctdir ORIGINAL` (container outbound connections to a remote :8000 are untouched). Basic auth: accept any username; compare only the password, so `curl -u x:$SECRET` and a browser prompt both work.

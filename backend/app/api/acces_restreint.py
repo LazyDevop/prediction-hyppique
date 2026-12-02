@@ -11,7 +11,8 @@ Règles :
 - comparaison en temps constant (`hmac.compare_digest`) ;
 - refus HTTP = 401 nu + `WWW-Authenticate: Basic realm="prediction-hyppique"`,
   jamais de détail, jamais de 500 (base64 invalide compris) ; refus
-  WebSocket = fermeture 1008 ;
+  WebSocket = `websocket.close` 1008 avant l'acceptation, que uvicorn
+  traduit en refus de la poignée de main (HTTP 403) ;
 - seuls `GET`/`HEAD /health` et un vrai pré-vol CORS (`OPTIONS` avec
   `Origin` et `Access-Control-Request-Method`) sont exemptés ;
 - seul le scope `lifespan` passe sans contrôle ;
