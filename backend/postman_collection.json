@@ -34,6 +34,7 @@
         {
           "name": "Partants d'une course",
           "request": {
+            "description": "Réponse : objet {partants: [...], pronostic_publie: {...} | null, apercu: {chevaux_changes, horizon, palier_requis} | null} (story 11.2), plus une liste nue.",
             "method": "GET",
             "url": {
               "raw": "{{base_url}}/courses/1/partants",

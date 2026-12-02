@@ -20,11 +20,14 @@ qui le débloque, pour le run `publie` le plus récent que le palier ne voit
 pas, et seulement si un pronostic est servi ; jamais pour un visiteur.
 """
 
+import logging
 import os
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from app.data.repository import ORDRE_HORIZONS, Repository
 from app.schemas.course import ApercuOut, ChevalPronosticCourseOut, PronosticPublieCourseOut
+
+logger = logging.getLogger(__name__)
 
 NOM_VARIABLE = "PALIER_PAR_DEFAUT"
 
@@ -81,6 +84,8 @@ def valider_au_demarrage() -> None:
     refus de démarrer sur une valeur inconnue."""
     global _palier_courant
     _palier_courant = lire_palier_par_defaut(os.environ.get(NOM_VARIABLE))
+    # Le défaut est le palier le plus ouvert : le dire à chaque démarrage.
+    logger.info("Palier en vigueur pour tous les appelants : %s (%s)", _palier_courant, NOM_VARIABLE)
 
 
 def palier_appelant() -> str:
@@ -140,6 +145,9 @@ def construire_depuis_runs(
         1 for num in rangs_servis.keys() | rangs_caches.keys()
         if rangs_servis.get(num) != rangs_caches.get(num)
     )
+    # Rien n'a changé : annoncer un pronostic plus récent n'apporte rien.
+    if changes == 0:
+        return pronostic, None
     apercu = ApercuOut(
         chevaux_changes=changes,
         horizon=cache["horizon"],

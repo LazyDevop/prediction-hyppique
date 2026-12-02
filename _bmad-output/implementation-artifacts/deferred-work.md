@@ -355,3 +355,13 @@
 - Port 8000 is hard-coded in `acces_restreint.sh` and published separately in `docker-compose.yml`; a change to the compose mapping would silently stop the filtering.
 - `AccesRestreintMiddleware` leaves no trace of refused requests (no counter, no log line without the secret) and has no rate limiting; revisit with accounts (epic 8) or the reverse proxy (7.3).
 - Story 7.8 AC3: run the smoke procedure of `docs/acces-restreint.md` on the VPS (firewall layer installed, two runs leave one jump rule, 6 refused calls + `/health`) and record the outcome in `spec-7-8-fermer-api-deployee.md`. Owner decision 2026-12-02: done with the VPS deployment (story 7.3), once the owner has provided VPS access.
+
+## Deferred from: code review of spec-11-1-pronostics-publies-ajout-seul.md (2026-12-02)
+
+- The ML version covers the three artifact sha256 only: a fix in inference or combination code with unchanged artifacts keeps the same version, so its recompute is refused by `uq_prediction_runs_ml_version`. Add a code version to the formula when such a fix happens.
+- No database rule ties `raison_indisponible` to `statut` (required when `indisponible`, null when `publie`, declared codes only); add a CHECK with the PostgreSQL port (7.2).
+- Insert-only is enforced by `Repository` and tests only; `PredictionRun.chevaux` keeps a `delete-orphan` cascade. PostgreSQL roles/RLS (7.2) close it.
+
+## Deferred from: code review of spec-11-2-pronostic-publie-par-palier.md (2026-12-02)
+
+- `routes_pronostics`, `routes_dashboard` and `routes_analyse` are not filtered by tier; they sit behind the 7.8 secret today. Audit them when accounts and tiers arrive (8.1/9.2).

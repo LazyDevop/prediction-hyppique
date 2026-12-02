@@ -160,6 +160,7 @@ def test_turfiste_sert_h30_et_apercu_h10_sans_aucun_champ_h10(repo, monkeypatch)
     # H-30 : 1, 2, 3 ; H-10 : 3, 2, 1 -> les chevaux 1 et 3 changent de rang.
     assert corps["apercu"] == {"chevaux_changes": 2, "horizon": "h10", "palier_requis": "expert"}
     assert set(corps["apercu"]) == CHAMPS_APERCU
+    assert not cles(corps) & CHAMPS_INTERNES
     # Rien du H-10 dans le JSON brut, hors l'horizon nommé par l'aperçu.
     for p in PROBAS_H10.values():
         assert str(p) not in texte
@@ -324,6 +325,25 @@ def test_cheval_absent_du_pronostic_cache_compte_comme_change(repo, monkeypatch)
     corps, _ = partants(course_id)
 
     assert corps["apercu"] == {"chevaux_changes": 1, "horizon": "h15", "palier_requis": "turfiste"}
+
+
+def test_aucun_cheval_change_pas_d_apercu(repo, monkeypatch):
+    palier(monkeypatch, "gratuit")
+    course_id = creer_course(repo)
+    publier(repo, course_id, "matin", datetime(2026, 11, 29, 7, 0), {1: 0.5, 2: 0.3, 3: 0.2})
+    publier(repo, course_id, "h15", datetime(2026, 11, 29, 13, 45), {1: 0.6, 2: 0.25, 3: 0.15})
+
+    corps, _ = partants(course_id)
+
+    assert corps["pronostic_publie"]["horizon"] == "matin"
+    assert corps["apercu"] is None
+
+
+def test_palier_en_vigueur_journalise_au_demarrage(monkeypatch, caplog):
+    monkeypatch.delenv(deps_droits.NOM_VARIABLE, raising=False)
+    with caplog.at_level("INFO"):
+        deps_droits.valider_au_demarrage()
+    assert any("expert" in r.getMessage() and deps_droits.NOM_VARIABLE in r.getMessage() for r in caplog.records)
 
 
 def test_palier_lu_au_demarrage_seulement(repo, monkeypatch):

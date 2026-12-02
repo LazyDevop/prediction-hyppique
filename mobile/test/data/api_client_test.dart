@@ -90,6 +90,18 @@ void main() {
     }
   });
 
+  test('getPartants : réponse inattendue -> FormatException, jamais une course vide', () async {
+    for (final corps in <Object>[
+      'page HTML de proxy',
+      42,
+      <String, Object?>{'partants': {'1': 'pas une liste'}},
+    ]) {
+      final client = ApiClient(baseUrl: 'http://localhost:8000', adaptateur: _FauxAdaptateur(200, corps));
+
+      await expectLater(client.getPartants(9), throwsA(isA<FormatException>()), reason: '$corps');
+    }
+  });
+
   group('getPronosticPublie', () {
     test('200 : chemin /courses/{id}/pronostic-publie, pronostic décodé', () async {
       final adaptateur = _FauxAdaptateur(200, {

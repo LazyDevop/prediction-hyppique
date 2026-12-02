@@ -103,7 +103,9 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi, PronosticPu
   /// apercu}` (story 11.2). Seuls les partants sont lus ici ; l'affichage du
   /// pronostic et de l'aperçu vient avec la story 11.3. Pendant le
   /// déploiement, une liste nue (serveur antérieur) est aussi acceptée ;
-  /// `partants` absent ou null donne une liste vide.
+  /// `partants` absent ou null donne une liste vide. Toute autre forme
+  /// (page d'erreur d'un proxy, `partants` qui n'est pas une liste) lève une
+  /// [FormatException] : jamais une course affichée sans partants à tort.
   Future<List<Horse>> getPartants(int courseId) async {
     final response = await _dio.get('/courses/$courseId/partants');
     final data = response.data;
@@ -111,9 +113,13 @@ class ApiClient implements CoursesApi, ExtractionApi, PronosticsApi, PronosticPu
     if (data is List) {
       liste = data;
     } else if (data is Map<String, dynamic>) {
-      liste = (data['partants'] as List?) ?? const [];
+      final partants = data['partants'];
+      if (partants != null && partants is! List) {
+        throw const FormatException("GET /partants : « partants » n'est pas une liste");
+      }
+      liste = (partants as List?) ?? const [];
     } else {
-      liste = const [];
+      throw const FormatException('GET /partants : réponse inattendue');
     }
     return liste.map((j) => _horseFromJson(j as Map<String, dynamic>)).toList();
   }

@@ -19,7 +19,7 @@ context:
 
 ## Boundaries & Constraints
 
-**Always:** Horizons per tier: `visiteur` → `matin` only and only for a finalised race; `gratuit` → `matin`; `turfiste` → `matin,h60,h30,h15`; `expert` → all. Served object = newest allowed `publie` row (horizon order, then `cree_le`), never an array of horizons. A field the tier does not allow is absent from the raw JSON. `apercu` = `{chevaux_changes, horizon, palier_requis}` only, for the newest `publie` row the tier cannot see, when a served forecast exists; never a name, dossard or probability. No value, stake, odds, H-2 or `probabilite_fondamentale`. Timestamps UTC with offset. The tier rule lives in one place (`deps_droits.py`). Read-only.
+**Always:** Horizons per tier: `visiteur` → `matin` only and only for a finalised race; `gratuit` → `matin`; `turfiste` → `matin,h60,h30,h15`; `expert` → all. Served object = newest allowed `publie` row (horizon order, then `cree_le`), never an array of horizons. A field the tier does not allow is absent from the raw JSON. `apercu` = `{chevaux_changes, horizon, palier_requis}` only, for the newest `publie` row the tier cannot see, when a served forecast exists, at least one horse changed and the tier is not `visiteur`; never a name, dossard or probability. No value, stake, odds, H-2 or `probabilite_fondamentale`. Timestamps UTC with offset. The tier rule lives in one place (`deps_droits.py`). Read-only.
 
 **Ask First:** Changing `docker-compose.yml`; deploying; any schema change.
 
@@ -67,13 +67,28 @@ context:
 - Given no `PALIER_PAR_DEFAUT`, when any route is called, then behaviour is Expert (today's production unchanged except the envelope).
 - Given `GET /courses?date=` with 50 races, then forecasts are read in a constant number of queries, not one per race.
 
+
+### Review Findings
+
+Code review of commits d73e959 and 152ecc2, 2026-12-02. Every matrix row has a raw-JSON test; both ACs hold.
+
+- [x] [Review][Decision] Resolved 2026-12-02 (owner, B1): accepted — no published app, only the owner's devices; release rule: update the app before or with the backend. `/courses/{id}/partants` changes shape (list → `{partants, pronostic_publie, apercu}`): an app build installed before this change casts the body to a list and breaks on every runners screen once the backend is deployed. Only the new client accepts both shapes; no deployment order is written down. [backend/app/api/routes_courses.py:57]
+- [x] [Review][Decision] Resolved 2026-12-02 (owner, C1): symmetric count kept, no teaser when 0 horses changed, frozen text and Design Notes amended. Teaser count and rules differ from the frozen text — `chevaux_changes` counts over both runs (a served horse missing from the hidden run counts), the Design Notes count horses of the hidden run only; a teaser is sent even with `chevaux_changes == 0`; no teaser for visitors (owner decision 2026-12-01) is not in the frozen "Always" text. [backend/app/api/deps_droits.py:126-147]
+- [x] [Review][Patch] Mobile turns an unexpected `/partants` body (not a list or map, `partants` missing or not a list) into "no runners", or a TypeError on a non-list `partants`; raise a `FormatException` instead [mobile/lib/data/remote/api_client.dart]
+- [x] [Review][Patch] Tier in force is never logged at startup (default `expert` when `PALIER_PAR_DEFAUT` is unset) [backend/app/api/deps_droits.py]
+- [x] [Review][Patch] Test helper `cles` is defined but never used; use it to assert no internal field appears in raw responses [backend/tests/test_pronostic_par_palier.py:113]
+- [x] [Review][Patch] `postman_collection.json` still shows `/partants` as a bare list [backend/postman_collection.json]
+- [x] [Review][Defer] `routes_pronostics`, `routes_dashboard` and `routes_analyse` are not filtered by tier; they sit behind the 7.8 secret today — audit them with accounts and tiers (8.1/9.2) [backend/app/main.py] — deferred, pre-existing
+
 ## Spec Change Log
+
+- Review 2 (2026-12-02, owner decisions B1, C1): frozen "Always" text and Design Notes amended — teaser only when at least one horse changed and never for `visiteur`; `chevaux_changes` counted over both forecasts. `/partants` envelope accepted; release order: app before or with the backend.
 
 - Owner decision (2026-12-01, after delivery): no `apercu` for tier `visiteur` (it only sees finished races, where a teaser is pointless). Applied as a patch in `deps_droits.construire_depuis_runs`, test `test_visiteur_course_finalisee_matin`.
 
 ## Design Notes
 
-`chevaux_changes` = number of horses of the hidden forecast whose rank differs from the served one (a horse missing from the served set counts as changed). `publie_le` and `degrade` are added beyond AD-14's payload so 11.3 can write « Pronostic de 14 h 35 · H-30 ». `nom` is dropped from the new object: `/partants` carries names.
+`chevaux_changes` = number of horses, over both forecasts, whose rank differs between the served and the hidden one (a horse present in only one of them counts as changed); no `apercu` when it is 0. `publie_le` and `degrade` are added beyond AD-14's payload so 11.3 can write « Pronostic de 14 h 35 · H-30 ». `nom` is dropped from the new object: `/partants` carries names.
 
 ## Verification
 
