@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import Date, bindparam, text
 
 from app.data.migration import exiger_base_a_jour
 from app.data.repository import STATUT_PUBLIE, Repository
@@ -86,13 +86,20 @@ def _favori(probas: Dict[int, float]) -> int:
 def calculer(repository: Repository, debut: date, fin: date) -> Bilan:
     bilan = Bilan(debut, fin, {nom: [] for nom, _ in HORIZONS})
     cibles = dict(HORIZONS)
+    # Dates liées avec le type Date, jamais en chaînes : texte ISO sur
+    # SQLite, `date` sur PostgreSQL (une chaîne y serait castée en VARCHAR,
+    # incomparable à une colonne DATE).
     with repository.engine.connect() as conn:
         courses = conn.execute(text(
-            "SELECT DISTINCT c.id, c.date, c.numero_reunion, c.numero_course FROM courses c "
+            # heure_depart sélectionnée : PostgreSQL exige les clés d'ORDER BY
+            # d'un SELECT DISTINCT dans la liste (c.id suffit à l'unicité).
+            # NULLS FIRST explicite : défaut de SQLite, pas de PostgreSQL.
+            "SELECT DISTINCT c.id, c.date, c.numero_reunion, c.numero_course, c.heure_depart FROM courses c "
             f"JOIN prediction_runs pr ON pr.course_id = c.id AND {_ML_PUBLIE} "
-            "WHERE c.date >= :debut AND c.date <= :fin ORDER BY c.date, c.heure_depart"
-        ), {"debut": debut.isoformat(), "fin": fin.isoformat()}).fetchall()
-        for course_id, jour, reunion, numero in courses:
+            "WHERE c.date >= :debut AND c.date <= :fin ORDER BY c.date, c.heure_depart NULLS FIRST"
+        ).bindparams(bindparam("debut", type_=Date), bindparam("fin", type_=Date)),
+            {"debut": debut, "fin": fin}).fetchall()
+        for course_id, jour, reunion, numero, _depart in courses:
             gagnants = [r[0] for r in conn.execute(text(
                 "SELECT num_pmu FROM participations WHERE course_id = :c AND rang_arrivee = 1"
             ), {"c": course_id})]
@@ -254,7 +261,7 @@ def arrivees_manquantes(repository: Repository, jour: date) -> int:
             f"JOIN prediction_runs pr ON pr.course_id = c.id AND {_ML_PUBLIE} "
             "WHERE c.date = :jour AND NOT EXISTS ("
             "SELECT 1 FROM participations p WHERE p.course_id = c.id AND p.rang_arrivee IS NOT NULL)"
-        ), {"jour": jour.isoformat()}).scalar() or 0
+        ).bindparams(bindparam("jour", type_=Date)), {"jour": jour}).scalar() or 0
 
 
 def ecrire_si_du(repository: Repository, maintenant: datetime, heure: int, dossier: str = DOSSIER_BILANS) -> Optional[str]:

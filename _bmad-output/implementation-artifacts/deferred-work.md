@@ -365,3 +365,19 @@
 ## Deferred from: code review of spec-11-2-pronostic-publie-par-palier.md (2026-12-02)
 
 - `routes_pronostics`, `routes_dashboard` and `routes_analyse` are not filtered by tier; they sit behind the 7.8 secret today. Audit them when accounts and tiers arrive (8.1/9.2).
+
+- source_spec: none
+  summary: Story 7.2-B — one-off job `migrer_vers_postgresql` (row counts per table, SQLite kept read-only), `postgres` service in docker-compose with one DATABASE_URL per service, encrypted daily `pg_dump`, then production cutover on the VPS (2 GB RAM: measure memory first, small shared_buffers).
+  evidence: Split from story 7.2 on 2026-12-24 (owner decision): 7.2-A (schemas, roles, grants, schema_translate_map, tests on a local PostgreSQL) ships without touching production; B needs SSH access to the VPS, blocked from the owner's current network.
+
+- source_spec: none
+  summary: Story 7.2-C — every instant column becomes `timestamptz`; naive-time defaults (`cotes_instantanees.pris_le`, `cote_direct_le`, `routes_pronostics.maintenant()`) write aware instants (AD-12).
+  evidence: Split from story 7.2 on 2026-12-24 (owner decision): independent of the schema/role work of 7.2-A and of the cutover of 7.2-B.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2a-postgresql-schemas-roles.md`
+  summary: No CI runs the suite against PostgreSQL — the 7.2-A grant, RLS, search_path and dialect tests only run when someone starts a postgres:17 container and sets TEST_POSTGRES_URL by hand.
+  evidence: Verification-gap review (2026-12-24) found no CI config in the repo; reverting a grant, the search_path or the purge order would pass the default SQLite-only pytest run. Needs a CI pipeline (bmad-testarch-ci) or a mandatory pre-merge step.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2a-postgresql-schemas-roles.md`
+  summary: Before 7.2-B cutover, decide FORCE ROW LEVEL SECURITY (or a startup check that services never connect as the table owner) and ALTER DEFAULT PRIVILEGES FOR ROLE <migration user>, since RLS and default grants silently stop applying if a service or a later migration runs as another user.
+  evidence: Blind and edge-case reviews of 7.2-A; LOGIN users do not exist until 7.2-B, so the risk only becomes real at cutover. Listed in docs/postgresql-dev.md.

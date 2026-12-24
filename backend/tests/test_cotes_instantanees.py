@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+import conftest
 from conftest import repository_migre
 from app.data import pmu_client
 from app.data.models import CoteInstantanee, Course, Participation
@@ -256,6 +257,7 @@ def test_participations_jamais_modifiees(repo):
     assert {l.cote_direct for l in _lignes(repo)} == {9.9}
 
 
+@pytest.mark.skipif(conftest.postgres_actif(), reason="pragmas propres à SQLite")
 def test_wal_et_busy_timeout(repo):
     with repo.engine.connect() as conn:
         assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"

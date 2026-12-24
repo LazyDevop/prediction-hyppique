@@ -1,0 +1,415 @@
+"""Story 7.2-A : schémas, rôles, droits et RLS sur un vrai PostgreSQL.
+
+Une ligne de la matrice I/O de la spec par test (voir
+_bmad-output/implementation-artifacts/spec-7-2a-postgresql-schemas-roles.md).
+Les rôles sont endossés par `SET ROLE` depuis le super-utilisateur de
+TEST_POSTGRES_URL : la RLS s'applique alors (le rôle endossé n'est ni
+super-utilisateur ni propriétaire des tables). Sans TEST_POSTGRES_URL, tout
+le module est ignoré, avec la raison (docs/postgresql-dev.md)."""
+
+import os
+from datetime import date, datetime
+
+import pytest
+from alembic import command
+from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
+
+import conftest
+from app.data import migration
+from app.data.base_donnees import SCHEMAS, creer_moteur
+from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
+from app.data.repository import Repository
+from app.engine.scoring import HorseAnalysis
+
+pytestmark = pytest.mark.skipif(not conftest.postgres_actif(), reason=conftest.RAISON_SANS_POSTGRES)
+
+ROLES = ("role_ingestion", "role_cotes", "role_pronostics", "role_api", "role_backoffice")
+TABLES = ("chevaux", "cotes_instantanees", "courses", "participations", "performances_historiques",
+          "prediction_chevaux", "prediction_runs")
+TABLES_JAMAIS_REECRITES = ("prediction_runs", "prediction_chevaux", "cotes_instantanees")
+DEPART = datetime(2026, 12, 24, 15, 0)
+# SQLSTATE 42501 : insufficient_privilege (droit absent ou politique RLS violée).
+REFUS = "42501"
+
+
+# -- préparation
+
+@pytest.fixture
+def url(tmp_path):
+    return conftest.creer_base_migree(tmp_path / "ignoree.db")
+
+
+@pytest.fixture
+def proprietaire(url):
+    """Moteur du super-utilisateur (propriétaire des tables, hors RLS)."""
+    engine = creer_moteur(url)
+    yield engine
+    engine.dispose()
+
+
+def _partant(num: int, nom: str) -> PartantInfo:
+    return PartantInfo(
+        num_pmu=num, nom=nom, age=4, sexe="MALES", statut="PARTANT", driver_jockey=None, entraineur=None,
+        musique=None, nombre_courses=3, inedit=False, handicap_poids=None, cote_reference=3.0, cote_direct=2.5,
+        ordre_arrivee=None, incident=None,
+    )
+
+
+@pytest.fixture
+def course(url):
+    """Une course à venir et deux partants, écrits par le propriétaire."""
+    repository = Repository(url)
+    course = repository.upsert_course(CourseInfo(
+        date=DEPART.date(), numero_reunion=1, numero_course=1, hippodrome="Deauville", pays="FRA",
+        libelle="Prix", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=None,
+        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=DEPART, terrain="Bon souple",
+    ))
+    repository.save_partants(course.id, [_partant(1, "ALPHA"), _partant(2, "BETA")])
+    repository.engine.dispose()
+    return course.id
+
+
+def repository_en_role(url: str, role: str) -> Repository:
+    """Repository dont chaque connexion endosse `role` (validé tout de suite :
+    un ROLLBACK du pool n'annule pas le SET ROLE)."""
+    repository = Repository(url)
+
+    @event.listens_for(repository.engine, "connect")
+    def _endosser(dbapi_connection, _record):
+        with dbapi_connection.cursor() as curseur:
+            curseur.execute(f"SET ROLE {role}")
+        dbapi_connection.commit()
+
+    return repository
+
+
+def executer(engine, role: str, sql: str, **parametres):
+    """Exécute `sql` sous `role`, dans une transaction validée."""
+    with engine.begin() as connexion:
+        connexion.execute(text(f"SET LOCAL ROLE {role}"))
+        return connexion.execute(text(sql), parametres)
+
+
+def refuse(engine, role: str, sql: str, **parametres) -> str:
+    with pytest.raises(DBAPIError) as erreur:
+        executer(engine, role, sql, **parametres)
+    assert erreur.value.orig.sqlstate == REFUS, erreur.value
+    return str(erreur.value.orig)
+
+
+def _run(engine, variante: str) -> int:
+    """Run inséré par le propriétaire (hors RLS)."""
+    with engine.begin() as connexion:
+        return connexion.execute(text(
+            "INSERT INTO courses.prediction_runs (course_id, cree_le, variante, degradee, manques) "
+            "SELECT id, :t, :v, false, '[]' FROM courses.courses LIMIT 1 RETURNING id"
+        ), {"t": datetime(2026, 12, 24, 9, 0), "v": variante}).scalar_one()
+
+
+INSERER_RUN = (
+    "INSERT INTO courses.prediction_runs (course_id, cree_le, variante, degradee, manques) "
+    "SELECT id, now(), :v, false, '[]' FROM courses.courses LIMIT 1"
+)
+INSERER_CHEVAL = "INSERT INTO courses.prediction_chevaux (run_id, num_pmu, probabilite) VALUES (:r, 1, 0.5)"
+
+
+# -- upgrade sur une base vide
+
+def test_upgrade_cree_schemas_tables_roles_et_politiques(proprietaire):
+    with proprietaire.connect() as connexion:
+        schemas = {r[0] for r in connexion.execute(text(
+            "SELECT nspname FROM pg_namespace WHERE nspname = ANY(:s)"), {"s": list(SCHEMAS)})}
+        tables = sorted(r[0] for r in connexion.execute(text(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'courses'")))
+        vides = connexion.execute(text(
+            "SELECT count(*) FROM pg_tables WHERE schemaname IN ('comptes', 'audit')")).scalar()
+        roles = {r[0]: r[1] for r in connexion.execute(text(
+            "SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = ANY(:r)"), {"r": list(ROLES)})}
+        rls = {r[0] for r in connexion.execute(text(
+            "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'courses' AND c.relrowsecurity"))}
+        version = connexion.execute(text(
+            "SELECT table_schema FROM information_schema.tables WHERE table_name = 'alembic_version'")).scalar()
+    assert schemas == set(SCHEMAS)
+    assert tuple(tables) == TABLES
+    assert vides == 0
+    assert roles == {role: False for role in ROLES}  # NOLOGIN
+    assert rls == {"prediction_runs", "prediction_chevaux"}
+    assert version == "public"
+    assert migration.etat_base(proprietaire) == migration.A_JOUR
+    assert migration.compter_lignes(proprietaire) == {f"courses.{table}": 0 for table in TABLES}
+
+
+def test_downgrade_puis_upgrade(url, proprietaire):
+    config = migration.config_alembic(url)
+    command.downgrade(config, migration.REVISION_BASELINE)
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(text(
+            "SELECT count(*) FROM pg_namespace WHERE nspname IN ('comptes', 'audit')")).scalar() == 0
+        assert connexion.execute(text("SELECT count(*) FROM pg_policies")).scalar() == 0
+    command.upgrade(config, "head")
+    assert migration.revision_a_jour(proprietaire)
+
+
+def test_compter_lignes_couvre_les_trois_schemas(proprietaire):
+    with proprietaire.begin() as connexion:
+        connexion.execute(text("CREATE TABLE comptes.essai (id integer)"))
+        connexion.execute(text("INSERT INTO comptes.essai VALUES (1), (2)"))
+    assert migration.compter_lignes(proprietaire)["comptes.essai"] == 2
+    assert "comptes.essai" in migration.tables_applicatives(proprietaire)
+
+
+def test_downgrade_garde_un_role_qui_a_des_membres(url, proprietaire):
+    membre = f"membre_7_2a_{os.getpid()}"
+    with proprietaire.begin() as connexion:
+        connexion.execute(text(f"DROP ROLE IF EXISTS {membre}"))
+        connexion.execute(text(f"CREATE ROLE {membre} NOLOGIN IN ROLE role_api"))
+    try:
+        command.downgrade(migration.config_alembic(url), migration.REVISION_BASELINE)
+        with proprietaire.connect() as connexion:
+            assert connexion.execute(text("SELECT count(*) FROM pg_roles WHERE rolname = 'role_api'")).scalar() == 1
+        command.upgrade(migration.config_alembic(url), "head")
+    finally:
+        with proprietaire.begin() as connexion:
+            connexion.execute(text(f"DROP ROLE IF EXISTS {membre}"))
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_chaque_role_lit_la_revision_de_la_base(url, role):
+    """Les services vérifient la révision avant d'écrire (exiger_base_a_jour)."""
+    repository = repository_en_role(url, role)
+    with repository.engine.connect() as connexion:
+        assert connexion.execute(text("SELECT current_user")).scalar() == role
+    assert repository.revision_a_jour()
+    migration.exiger_base_a_jour(repository)  # ne sort pas
+    repository.engine.dispose()
+
+
+# -- role_pronostics
+
+def test_pronostics_insere_ml_pas_live(proprietaire, course):
+    executer(proprietaire, "role_pronostics", INSERER_RUN, v="ml")
+    message = refuse(proprietaire, "role_pronostics", INSERER_RUN, v="live")
+    assert "row-level security" in message
+
+
+def test_pronostics_par_le_repository(url, course):
+    repository = repository_en_role(url, "role_pronostics")
+    chevaux = [{"num_pmu": 1, "probabilite": 0.6, "probabilite_fondamentale": 0.55},
+               {"num_pmu": 2, "probabilite": 0.4, "probabilite_fondamentale": 0.45}]
+    run_id = repository.enregistrer_pronostic_ml(course, "matin", datetime(2026, 12, 24, 9, 0), chevaux, [], {},
+                                                 modele_version="abc", donnees_le=None)
+    assert run_id is not None
+    # Déjà écrit (index unique partiel) : None, sans erreur de droits.
+    assert repository.enregistrer_pronostic_ml(course, "matin", datetime(2026, 12, 24, 9, 1), chevaux, [], {},
+                                               modele_version="abc", donnees_le=None) is None
+    repository.engine.dispose()
+
+
+# -- role_api
+
+def test_api_insere_app_pas_ml_ni_instantane(proprietaire, course):
+    executer(proprietaire, "role_api", INSERER_RUN, v="app")
+    assert "row-level security" in refuse(proprietaire, "role_api", INSERER_RUN, v="ml")
+    message = refuse(
+        proprietaire, "role_api",
+        "INSERT INTO courses.cotes_instantanees (course_id, participation_id, cible_minutes, pris_le) "
+        "SELECT course_id, id, 60, now() FROM courses.participations LIMIT 1",
+    )
+    assert "permission denied" in message
+
+
+def test_post_pronostics_sous_role_api(url, course, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api import routes_pronostics
+    from app.main import app
+
+    repository = repository_en_role(url, "role_api")
+    monkeypatch.setattr(routes_pronostics, "repository", repository)
+    monkeypatch.setattr(routes_pronostics, "maintenant", lambda: datetime(2026, 12, 24, 12, 0))
+    corps = {
+        "course_id": course, "installation_id": "3f9a1c2e7b4d4e0f",
+        "chevaux": [{"num_pmu": 1, "probabilite": 0.62, "cote": 2.5}, {"num_pmu": 2, "probabilite": 0.38}],
+        "parametres": {"contraste": 3}, "reglages_par_defaut": True, "donnees_modifiees": False, "terrain": 0.97,
+    }
+
+    reponse = TestClient(app).post("/pronostics", json=corps)
+
+    assert reponse.status_code == 201, reponse.text
+    with repository.engine.connect() as connexion:
+        assert connexion.execute(text(
+            "SELECT variante, (SELECT count(*) FROM prediction_chevaux pc WHERE pc.run_id = pr.id) "
+            "FROM prediction_runs pr")).all() == [("app", 2)]
+    repository.engine.dispose()
+
+
+def test_save_historique_sous_role_api(url, course):
+    repository = repository_en_role(url, "role_api")
+    perf = PerformancePassee(date=date(2026, 11, 1), hippodrome="CHANTILLY", discipline="plat", allocation=None,
+                             distance=1600.0, nb_participants=10, rang=2, incident=None)
+    # Deux fois : la seconde passe par ON CONFLICT DO UPDATE et le DELETE du
+    # même jour sous un autre hippodrome.
+    repository.save_historique(course, {1: [perf]})
+    repository.save_historique(course, {1: [PerformancePassee(**{**perf.__dict__, "hippodrome": "CHANTILLY "})]})
+    repository.save_historique(course, {1: [PerformancePassee(**{**perf.__dict__, "rang": 3})]})
+    with repository.engine.connect() as connexion:
+        assert connexion.execute(text("SELECT hippodrome, rang FROM performances_historiques")).all() == [
+            ("CHANTILLY", 3)]
+    repository.engine.dispose()
+
+
+# -- role_ingestion
+
+def test_ecrivains_de_l_ingestion_sous_role_ingestion(url, course):
+    repository = repository_en_role(url, "role_ingestion")
+    info = CourseInfo(
+        date=date(2026, 12, 25), numero_reunion=2, numero_course=3, hippodrome="Vincennes", pays="FRA",
+        libelle="Prix de Noël", discipline="trot", discipline_brute="ATTELE", distance=2700.0, allocation=None,
+        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=datetime(2026, 12, 25, 14, 0),
+        terrain=None,
+    )
+    nouvelle = repository.upsert_course(info)
+    info.libelle = "Prix de Noël (modifié)"
+    assert repository.upsert_course(info).id == nouvelle.id
+    repository.save_partants(nouvelle.id, [_partant(1, "GAMMA"), _partant(2, "DELTA")])
+    arrivee = [_partant(1, "GAMMA"), _partant(2, "DELTA")]
+    arrivee[0].ordre_arrivee, arrivee[1].ordre_arrivee = 2, 1
+    repository.update_resultats(nouvelle.id, arrivee, arrivee_definitive=True)
+    with repository.engine.connect() as connexion:
+        assert connexion.execute(text(
+            "SELECT c.libelle, c.finalisee, p.num_pmu, p.rang_arrivee FROM courses c "
+            "JOIN participations p ON p.course_id = c.id WHERE c.id = :c ORDER BY p.num_pmu"
+        ), {"c": nouvelle.id}).all() == [("Prix de Noël (modifié)", True, 1, 2), ("Prix de Noël (modifié)", True, 2, 1)]
+    repository.engine.dispose()
+
+
+# scheduler : predict.py
+
+@pytest.mark.parametrize("variante", ["live", "rejeu"])
+def test_ingestion_insere_live_et_rejeu(url, course, variante):
+    repository = repository_en_role(url, "role_ingestion")
+    analyses = [HorseAnalysis(nom="", num_pmu=1, probabilite=0.6), HorseAnalysis(nom="", num_pmu=2, probabilite=0.4)]
+    run_id = repository.save_prediction_run(course, analyses, variante, datetime(2026, 12, 24, 9, 0), [])
+    with repository.engine.connect() as connexion:
+        assert connexion.execute(text(
+            "SELECT count(*) FROM prediction_chevaux WHERE run_id = :r"), {"r": run_id}).scalar() == 2
+    repository.engine.dispose()
+
+
+def test_ingestion_refuse_ml_et_app(proprietaire, course):
+    for variante in ("ml", "app"):
+        refuse(proprietaire, "role_ingestion", INSERER_RUN, v=variante)
+
+
+# -- role_cotes et role_backoffice
+
+def test_cotes_insere_ses_instantanes_et_rien_d_autre(url, proprietaire, course):
+    repository = repository_en_role(url, "role_cotes")
+    assert repository.enregistrer_instantanes(course, 60, datetime(2026, 12, 24, 14, 0),
+                                              [_partant(1, "ALPHA"), _partant(2, "BETA")]) == (2, 0)
+    # Paire déjà relevée : ON CONFLICT DO NOTHING, pas d'erreur de droits.
+    assert repository.enregistrer_instantanes(course, 60, datetime(2026, 12, 24, 14, 1),
+                                              [_partant(1, "ALPHA")]) == (0, 0)
+    repository.engine.dispose()
+    for variante in ("live", "ml", "app"):
+        refuse(proprietaire, "role_cotes", INSERER_RUN, v=variante)
+    refuse(proprietaire, "role_cotes", "UPDATE courses.courses SET libelle = 'x'")
+
+
+def test_backoffice_lit_sans_ecrire(proprietaire, course):
+    for table in TABLES:
+        executer(proprietaire, "role_backoffice", f"SELECT count(*) FROM courses.{table}")
+    refuse(proprietaire, "role_backoffice", "UPDATE courses.courses SET libelle = 'x'")
+    refuse(proprietaire, "role_backoffice", INSERER_RUN, v="app")
+
+
+# -- lignes filles
+
+@pytest.mark.parametrize("role, permise, interdite", [
+    ("role_pronostics", "ml", "live"),
+    ("role_api", "app", "ml"),
+    ("role_ingestion", "live", "app"),
+])
+def test_ligne_fille_controlee_par_la_variante_du_run_parent(proprietaire, course, role, permise, interdite):
+    executer(proprietaire, role, INSERER_CHEVAL, r=_run(proprietaire, permise))
+    message = refuse(proprietaire, role, INSERER_CHEVAL, r=_run(proprietaire, interdite))
+    assert "row-level security" in message
+
+
+# -- jamais réécrits, ni DDL, ni comptes/audit
+
+@pytest.mark.parametrize("role", ROLES)
+def test_aucun_role_ne_reecrit_pronostics_ni_instantanes(proprietaire, course, role):
+    with proprietaire.connect() as connexion:
+        for table in TABLES_JAMAIS_REECRITES:
+            for droit in ("UPDATE", "DELETE", "TRUNCATE"):
+                assert not connexion.execute(text("SELECT has_table_privilege(:r, :t, :d)"),
+                                             {"r": role, "t": f"courses.{table}", "d": droit}).scalar()
+    _run(proprietaire, "ml")
+    refuse(proprietaire, role, "UPDATE courses.prediction_runs SET en_evaluation = false")
+    refuse(proprietaire, role, "DELETE FROM courses.prediction_runs")
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_aucun_role_ne_fait_de_ddl(proprietaire, role):
+    refuse(proprietaire, role, "CREATE TABLE courses.x (id integer)")
+    refuse(proprietaire, role, "ALTER TABLE courses.courses ADD COLUMN x integer")
+    refuse(proprietaire, role, "DROP TABLE courses.cotes_instantanees")
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_aucun_acces_a_comptes_ni_audit(proprietaire, role):
+    with proprietaire.connect() as connexion:
+        for schema in ("comptes", "audit"):
+            for droit in ("USAGE", "CREATE"):
+                assert not connexion.execute(text("SELECT has_schema_privilege(:r, :s, :d)"),
+                                             {"r": role, "s": schema, "d": droit}).scalar()
+    for schema in ("comptes", "audit"):
+        assert "permission denied" in refuse(proprietaire, role, f"CREATE TABLE {schema}.x (id integer)")
+
+
+# -- démarrage de l'api
+
+def test_demarrage_sur_postgresql_en_retard_refuse_sans_sauvegarde(url, monkeypatch, caplog):
+    from test_migration import Lanceur, demarrer_api
+
+    command.downgrade(migration.config_alembic(url), migration.REVISION_BASELINE)
+    monkeypatch.setenv("DATABASE_URL", url)
+    lanceur = Lanceur()
+
+    assert demarrer_api.main([], lancer=lanceur) == 1
+
+    assert lanceur.appels == 0
+    assert "7.2-B" in caplog.text
+    engine = creer_moteur(url)
+    assert migration.revision_base(engine) == migration.REVISION_BASELINE
+    engine.dispose()
+
+
+def test_demarrage_sur_postgresql_a_jour_ne_fait_rien(url, monkeypatch):
+    from test_migration import Lanceur, demarrer_api
+
+    monkeypatch.setenv("DATABASE_URL", url)
+    lanceur = Lanceur()
+
+    assert demarrer_api.main([], lancer=lanceur) == 0
+    assert lanceur.appels == 1
+
+
+def test_demarrage_sur_base_d_avant_alembic_hors_sqlite_refuse_avant_sauvegarde(url, proprietaire, monkeypatch,
+                                                                                 caplog):
+    from test_migration import Lanceur, demarrer_api
+
+    with proprietaire.begin() as connexion:
+        connexion.execute(text("DROP TABLE public.alembic_version"))
+    monkeypatch.setenv("DATABASE_URL", url)
+    sauvegardes = []
+    monkeypatch.setattr(demarrer_api.migration, "sauvegarder", lambda *a: sauvegardes.append(a))
+    lanceur = Lanceur()
+
+    assert demarrer_api.main([], lancer=lanceur) == 1
+
+    assert lanceur.appels == 0 and sauvegardes == []
+    assert "Base d'avant Alembic hors SQLite" in caplog.text
