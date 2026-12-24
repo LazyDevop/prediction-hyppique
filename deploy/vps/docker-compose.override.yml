@@ -1,0 +1,42 @@
+# VPS only: copy to /opt/prediction-hyppique/docker-compose.override.yml.
+# The image is built on the PC and loaded there (1 vCPU, 2 GB RAM): always
+# start with `docker compose up -d --no-build`.
+#
+# Public access goes through Traefik (HTTPS, port 443). Port 8000 answers on
+# the VPS itself only. Every route except /health still needs
+# ACCES_RESTREINT_SECRET (docs/acces-restreint.md).
+x-logs: &logs
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+services:
+  traefik:
+    image: traefik:v3.8.3
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --certificatesresolvers.le.acme.storage=/acme/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --log.level=INFO
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/vps/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - traefik_acme:/acme
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+    restart: unless-stopped
+  api:
+    image: "hippique-backend:b957da5"
+    ports: !override ["127.0.0.1:8000:8000"]
+    logging: *logs
+  ingestion: { image: "hippique-backend:b957da5", logging: *logs }
+  cotes: { image: "hippique-backend:b957da5", logging: *logs }
+  pronostics: { image: "hippique-backend:b957da5", logging: *logs }
+  # History rebuild finished on 2026-11-16: never started on the VPS.
+  rebuild: { image: "hippique-backend:b957da5", profiles: ["rebuild"] }
+volumes:
+  traefik_acme:

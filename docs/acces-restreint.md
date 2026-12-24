@@ -1,5 +1,15 @@
 # Accès restreint à l'API déployée (story 7.8, AD-21)
 
+> **Décision du propriétaire, 2026-12-20 : accès depuis tout réseau, en HTTPS.**
+> Le VPS est servi par Traefik (certificat Let's Encrypt) à l'adresse
+> `https://102-220-19-200.sslip.io`, configuration dans `deploy/vps/`. La
+> liste blanche d'IP ne protège plus l'accès public : le **secret partagé est
+> la seule barrière**, sur toutes les routes sauf `/health`. Le port 8000
+> n'écoute plus que sur le VPS lui-même. Les sections ci-dessous qui passent
+> par `http://<vps>:8000` décrivent l'accès d'avant cette date.
+> App de dev : `flutter run --dart-define-from-file=.env.vps` (fichier ignoré
+> par git, jamais dans un build release).
+
 Tant que les comptes et les contrôles par palier n'existent pas, personne
 d'autre que le propriétaire ne doit lire les pronostics du jour
 (`GET /dashboard/data`) ni écrire anonymement (`POST /pronostics`). Deux

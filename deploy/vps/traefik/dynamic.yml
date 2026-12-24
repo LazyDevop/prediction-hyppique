@@ -1,0 +1,17 @@
+# sslip.io resolves this name to the IP it contains. Replace it with the real
+# domain once its DNS points to the VPS (and rebuild the app with that URL).
+http:
+  routers:
+    api:
+      rule: "Host(`102-220-19-200.sslip.io`)"
+      entryPoints: [websecure]
+      middlewares: [limit]
+      service: api
+      tls: { certResolver: le }
+  middlewares:
+    limit:
+      rateLimit: { average: 20, burst: 60 }
+  services:
+    api:
+      loadBalancer:
+        servers: [{ url: "http://api:8000" }]
