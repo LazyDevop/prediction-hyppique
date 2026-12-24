@@ -26,6 +26,7 @@ from app.data.repository import Repository
 logger = logging.getLogger(__name__)
 
 SOURCE_OPEN_PMU = "open_pmu_api"
+TAILLE_LOT = 500
 
 
 @dataclass
@@ -58,11 +59,22 @@ def purger(repository: Repository, executer: bool = False) -> BilanPurge:
         )
         orphelins = session.scalar(select(func.count()).select_from(_chevaux_orphelins().subquery()))
         if executer:
-            # Les chevaux d'abord : une fois leurs lignes open-pmu supprimées,
-            # plus rien ne les distinguerait d'un cheval sans données. La
-            # sous-requête évite une liste d'identifiants en paramètres.
-            session.execute(delete(Cheval).where(Cheval.id.in_(_chevaux_orphelins())))
+            # Les chevaux sont repérés d'abord : une fois leurs lignes open-pmu
+            # supprimées, plus rien ne les distinguerait d'un cheval sans
+            # données. Ils ne sont supprimés qu'après ces lignes, qui les
+            # référencent (clé étrangère appliquée sur PostgreSQL).
+            ids_orphelins = list(session.scalars(_chevaux_orphelins()))
             session.execute(delete(PerformanceHistorique).where(PerformanceHistorique.source == SOURCE_OPEN_PMU))
+            # Par lots : le nombre de paramètres d'une requête est borné (SQLite).
+            # Re-vérifié au moment du DELETE : une participation ou une ligne
+            # d'historique écrite depuis le repérage garde le cheval (ni échec
+            # de clé étrangère, ni ligne orpheline).
+            for debut in range(0, len(ids_orphelins), TAILLE_LOT):
+                session.execute(delete(Cheval).where(
+                    Cheval.id.in_(ids_orphelins[debut:debut + TAILLE_LOT]),
+                    ~exists().where(Participation.cheval_id == Cheval.id),
+                    ~exists().where(PerformanceHistorique.cheval_id == Cheval.id),
+                ))
             session.commit()
     return BilanPurge(lignes=lignes, chevaux_orphelins=orphelins, execute=executer)
 

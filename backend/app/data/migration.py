@@ -23,6 +23,8 @@ from alembic.util import CommandError
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine, make_url
 
+from app.data.base_donnees import schemas_applicatifs, schema_version
+
 logger = logging.getLogger(__name__)
 
 RACINE_BACKEND = Path(__file__).resolve().parents[2]
@@ -65,10 +67,11 @@ def _revisions_estampillees(engine: Engine) -> Optional[list]:
     """Lignes de alembic_version, None si la table n'existe pas. Lues en SQL
     direct : MigrationContext journalise deux lignes INFO à chaque appel, et
     les services vérifient à chaque passe."""
+    schema = schema_version(engine)
     with engine.connect() as connexion:
-        if not inspect(connexion).has_table(TABLE_VERSION):
+        if not inspect(connexion).has_table(TABLE_VERSION, schema=schema):
             return None
-        return [r[0] for r in connexion.execute(text(f"SELECT version_num FROM {TABLE_VERSION}"))]
+        return [r[0] for r in connexion.execute(text(f"SELECT version_num FROM {_qualifier(schema, TABLE_VERSION)}"))]
 
 
 def revision_base(engine: Engine) -> Optional[str]:
@@ -95,8 +98,30 @@ def revision_a_jour(engine: Engine) -> bool:
     return revision_base(engine) == revision_head()
 
 
+def _qualifier(schema: Optional[str], table: str) -> str:
+    return f'"{schema}"."{table}"' if schema else f'"{table}"'
+
+
+def _tables(engine: Engine):
+    """(schéma, table) de l'application, sans alembic_version : schéma None
+    sur SQLite, chacun de `courses`, `comptes` et `audit` sur PostgreSQL."""
+    inspecteur = inspect(engine)
+    return sorted(
+        (schema, table)
+        for schema in schemas_applicatifs(engine)
+        for table in inspecteur.get_table_names(schema=schema)
+        if table != TABLE_VERSION
+    )
+
+
+def _nom(schema: Optional[str], table: str) -> str:
+    return f"{schema}.{table}" if schema else table
+
+
 def tables_applicatives(engine: Engine):
-    return sorted(set(inspect(engine).get_table_names()) - {TABLE_VERSION})
+    """Tables de l'application : noms seuls sur SQLite, « schéma.table » sur
+    PostgreSQL (les trois schémas)."""
+    return [_nom(schema, table) for schema, table in _tables(engine)]
 
 
 def etat_base(engine: Engine) -> str:
@@ -118,17 +143,27 @@ def etat_base(engine: Engine) -> str:
 
 
 def compter_lignes(engine: Engine) -> Dict[str, int]:
+    """Lignes par table de l'application (garde contre une migration qui en
+    perdrait), clés comme tables_applicatives."""
     with engine.connect() as connexion:
         return {
-            table: connexion.execute(text(f'SELECT COUNT(*) FROM "{table}"')).scalar()
-            for table in tables_applicatives(engine)
+            _nom(schema, table): connexion.execute(text(f"SELECT COUNT(*) FROM {_qualifier(schema, table)}")).scalar()
+            for schema, table in _tables(engine)
         }
 
 
 # -- sauvegarde
 
+MESSAGE_SAUVEGARDE_POSTGRESQL = (
+    "Sauvegarde avant migration impossible sur PostgreSQL : elle arrive avec la story 7.2-B (pg_dump). "
+    "Aucune migration sans sauvegarde"
+)
+
+
 def chemin_base_sqlite(url: str) -> Path:
     url_sa = make_url(url)
+    if url_sa.get_backend_name() == "postgresql":
+        raise RuntimeError(MESSAGE_SAUVEGARDE_POSTGRESQL)
     if url_sa.get_backend_name() != "sqlite" or not url_sa.database or url_sa.database == ":memory:":
         raise RuntimeError(f"Sauvegarde prévue pour un fichier SQLite seulement : {url_sa.render_as_string()}")
     return Path(url_sa.database).resolve()

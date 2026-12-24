@@ -1,5 +1,14 @@
 """Baseline : le schéma de la story 11.1, tel que models.py le déclare.
 
+Tables dans le schéma `courses` (story 7.2-A) : créé ici sur PostgreSQL ;
+sur SQLite, la carte de traduction (app/data/base_donnees.py) l'ignore et le
+schéma produit reste identique, octet pour octet dans `sqlite_master`.
+
+Révision modifiée après publication, uniquement pour ajouter le schéma
+`courses` : identique octet pour octet sur SQLite (test
+test_sqlite_master_identique_a_la_baseline_d_avant_les_schemas), et aucune
+base PostgreSQL n'avait été estampillée 0001 avant ce changement.
+
 Une base créée avant Alembic (production) n'exécute jamais cette révision :
 scripts/demarrer_api.py lui applique une dernière fois Repository._migrate(),
 puis l'estampille à cette révision. Une base vide est créée d'ici.
@@ -21,7 +30,12 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+SCHEMA = "courses"
+
+
 def upgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(sa.schema.CreateSchema(SCHEMA, if_not_exists=True))
     op.create_table('chevaux',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('nom_normalise', sa.String(length=128), nullable=False),
@@ -29,7 +43,8 @@ def upgrade() -> None:
     sa.Column('date_naissance_ou_age_connu', sa.String(length=32), nullable=True),
     sa.Column('robe', sa.String(length=64), nullable=True),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('nom_normalise')
+    sa.UniqueConstraint('nom_normalise'),
+    schema=SCHEMA,
     )
     op.create_table('courses',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -49,7 +64,8 @@ def upgrade() -> None:
     sa.Column('finalisee', sa.Boolean(), nullable=False),
     sa.Column('source', sa.String(length=16), nullable=False),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('date', 'numero_reunion', 'numero_course', name='uq_course_pmu_ref')
+    sa.UniqueConstraint('date', 'numero_reunion', 'numero_course', name='uq_course_pmu_ref'),
+    schema=SCHEMA,
     )
     op.create_table('participations',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -68,10 +84,11 @@ def upgrade() -> None:
     sa.Column('driver', sa.String(length=128), nullable=True),
     sa.Column('entraineur', sa.String(length=128), nullable=True),
     sa.Column('donnees_brutes', sa.Text(), nullable=True),
-    sa.ForeignKeyConstraint(['cheval_id'], ['chevaux.id'], ),
-    sa.ForeignKeyConstraint(['course_id'], ['courses.id'], ),
+    sa.ForeignKeyConstraint(['cheval_id'], [f'{SCHEMA}.chevaux.id'], ),
+    sa.ForeignKeyConstraint(['course_id'], [f'{SCHEMA}.courses.id'], ),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('course_id', 'cheval_id', name='uq_participation_course_cheval')
+    sa.UniqueConstraint('course_id', 'cheval_id', name='uq_participation_course_cheval'),
+    schema=SCHEMA,
     )
     op.create_table('prediction_runs',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -93,10 +110,11 @@ def upgrade() -> None:
     sa.Column('statut', sa.String(length=16), server_default='publie', nullable=False),
     sa.Column('raison_indisponible', sa.Text(), nullable=True),
     sa.CheckConstraint("statut IN ('publie', 'indisponible')", name='ck_prediction_runs_statut'),
-    sa.ForeignKeyConstraint(['course_id'], ['courses.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['course_id'], [f'{SCHEMA}.courses.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema=SCHEMA,
     )
-    with op.batch_alter_table('prediction_runs', schema=None) as batch_op:
+    with op.batch_alter_table('prediction_runs', schema=SCHEMA) as batch_op:
         batch_op.create_index(batch_op.f('ix_prediction_runs_course_id'), ['course_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_prediction_runs_installation_id'), ['installation_id'], unique=False)
         batch_op.create_index('uq_prediction_runs_ml_version', ['course_id', 'horizon', 'modele_version'], unique=True, sqlite_where=sa.text("variante = 'ml'"), postgresql_where=sa.text("variante = 'ml'"))
@@ -114,11 +132,12 @@ def upgrade() -> None:
     sa.Column('cote_reference_le', sa.DateTime(), nullable=True),
     sa.Column('statut', sa.String(length=32), nullable=True),
     sa.Column('brut', sa.Text(), nullable=True),
-    sa.ForeignKeyConstraint(['course_id'], ['courses.id'], ),
-    sa.ForeignKeyConstraint(['participation_id'], ['participations.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['course_id'], [f'{SCHEMA}.courses.id'], ),
+    sa.ForeignKeyConstraint(['participation_id'], [f'{SCHEMA}.participations.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema=SCHEMA,
     )
-    with op.batch_alter_table('cotes_instantanees', schema=None) as batch_op:
+    with op.batch_alter_table('cotes_instantanees', schema=SCHEMA) as batch_op:
         batch_op.create_index(batch_op.f('ix_cotes_instantanees_course_id'), ['course_id'], unique=False)
         batch_op.create_index('uq_cotes_inst_participation_cible', ['participation_id', 'cible_minutes'], unique=True)
 
@@ -137,10 +156,11 @@ def upgrade() -> None:
     sa.Column('terrain', sa.String(length=64), nullable=True),
     sa.Column('incident', sa.String(length=16), nullable=True),
     sa.Column('source', sa.String(length=16), nullable=False),
-    sa.ForeignKeyConstraint(['cheval_id'], ['chevaux.id'], ),
-    sa.ForeignKeyConstraint(['participation_id'], ['participations.id'], ),
+    sa.ForeignKeyConstraint(['cheval_id'], [f'{SCHEMA}.chevaux.id'], ),
+    sa.ForeignKeyConstraint(['participation_id'], [f'{SCHEMA}.participations.id'], ),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('cheval_id', 'date_course', 'hippodrome', name='uq_perf_hist_cheval_date_hippo')
+    sa.UniqueConstraint('cheval_id', 'date_course', 'hippodrome', name='uq_perf_hist_cheval_date_hippo'),
+    schema=SCHEMA,
     )
     op.create_table('prediction_chevaux',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
@@ -154,10 +174,11 @@ def upgrade() -> None:
     sa.Column('value', sa.Float(), nullable=True),
     sa.Column('mise', sa.Float(), nullable=True),
     sa.Column('probabilite_fondamentale', sa.Float(), nullable=True),
-    sa.ForeignKeyConstraint(['run_id'], ['prediction_runs.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['run_id'], [f'{SCHEMA}.prediction_runs.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema=SCHEMA,
     )
-    with op.batch_alter_table('prediction_chevaux', schema=None) as batch_op:
+    with op.batch_alter_table('prediction_chevaux', schema=SCHEMA) as batch_op:
         batch_op.create_index(batch_op.f('ix_prediction_chevaux_run_id'), ['run_id'], unique=False)
 
 

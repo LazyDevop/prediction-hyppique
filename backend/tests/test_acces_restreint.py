@@ -270,8 +270,8 @@ _SCRIPT_CABLAGE = textwrap.dedent("""
 def _env_sous_processus(tmp_path: Path, **variables: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("ACCES_RESTREINT_SECRET", "APP_ENV")}
     # Les routeurs ne créent plus le schéma (story 7.1) : base migrée à head.
-    creer_base_migree(tmp_path / "cablage.db")
-    env["DATABASE_URL"] = f"sqlite:///{(tmp_path / 'cablage.db').as_posix()}"
+    # URL rendue par l'aide : SQLite, ou PostgreSQL avec TEST_POSTGRES_URL.
+    env["DATABASE_URL"] = creer_base_migree(tmp_path / "cablage.db")
     env["PYTHONPATH"] = str(BACKEND)
     env.update(variables)
     return env
