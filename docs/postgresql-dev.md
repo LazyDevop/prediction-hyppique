@@ -71,6 +71,28 @@ endossé par `SET ROLE`, puis une écriture permise ou refusée (droit absent ou
 politique RLS). Sans `TEST_POSTGRES_URL`, le module est ignoré avec le
 message « PostgreSQL non configuré ».
 
+## Règles d'exploitation (audit du 2026-12-26)
+
+Constatées sur PostgreSQL 17, pas seulement lues dans le code :
+
+- **Le propriétaire des tables réécrit un pronostic publié.** Un utilisateur
+  de migration non super-utilisateur, propriétaire des tables, a pu faire
+  `UPDATE courses.prediction_runs` : la RLS n'est pas forcée et le
+  propriétaire y échappe. Aucun service ne se connecte donc en propriétaire
+  ni en super-utilisateur ; c'est un préalable bloquant à la bascule (7.2-B).
+- **L'utilisateur de migration n'a pas besoin de CREATEROLE** une fois les
+  cinq rôles créés (une fois par serveur, par un administrateur). Il doit
+  posséder la base, et toutes les révisions tournent sous ce même utilisateur.
+- **Un rôle préexistant membre d'un autre rôle arrête la migration**
+  (`pg_read_all_data`, rôle d'administration…) : il hériterait de droits hors
+  de la matrice.
+- **Supprimer une course qui a des pronostics est refusé** (clé étrangère sans
+  cascade) : aucun DELETE sur `courses` ne peut emporter un pronostic publié.
+- **`role_api` et `role_ingestion` peuvent modifier `courses.heure_depart`**
+  (mise à jour du programme) : l'heure de gel des pronostics publiés en
+  dépend. À surveiller dans le journal d'audit (7.10).
+- **Jamais de downgrade de 0002 en production** : il retire la RLS et les droits.
+
 ## Arrêter
 
 ```sh
@@ -85,9 +107,10 @@ docker rm -f pg-test
   a lancé 0002 : `ALTER DEFAULT PRIVILEGES FOR ROLE <utilisateur de migration>
   IN SCHEMA courses …`, sinon les droits par défaut ne s'appliquent pas à ses
   nouvelles tables et séquences.
-- Le propriétaire des tables n'est pas soumis à la RLS : `FORCE ROW LEVEL
-  SECURITY`, ou une vérification au démarrage que les services ne tournent
-  pas sous l'utilisateur propriétaire.
+- Le propriétaire des tables n'est pas soumis à la RLS (constaté, voir
+  « Règles d'exploitation ») : vérification au démarrage de chaque service
+  qu'il ne tourne ni en propriétaire, ni en super-utilisateur, ni avec
+  BYPASSRLS ; `FORCE ROW LEVEL SECURITY` en défense en profondeur.
 - `ALTER ROLE … NOSUPERUSER NOBYPASSRLS` (rôle préexistant aux mauvais
   attributs) exige un super-utilisateur : à prévoir pour l'utilisateur de
   migration, ou à faire à la main une fois.

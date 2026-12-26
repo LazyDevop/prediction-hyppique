@@ -35,7 +35,21 @@ espace de noms, pas de rôles).
   `role_pronostics` : `ml` ; `role_api` : `app`). Sur prediction_chevaux, la
   ligne n'est acceptée que sous un run d'une variante permise au rôle.
   Lecture libre pour les cinq rôles. Le propriétaire des tables (migration)
-  n'est pas soumis à la RLS.
+  n'est pas soumis à la RLS : il peut réécrire un pronostic publié (constaté
+  à l'audit du 2026-12-26). Aucun service ne doit donc se connecter en
+  propriétaire ni en super-utilisateur ; les utilisateurs LOGIN de la story
+  7.2-B (membres de ces rôles) sont la seule parade, à vérifier avant bascule.
+- L'utilisateur de migration n'a besoin de CREATEROLE que si les rôles
+  n'existent pas encore. Toutes les révisions doivent tourner sous ce même
+  propriétaire : `ALTER DEFAULT PRIVILEGES` ne vaut que pour les tables qu'il
+  crée. Un rôle préexistant membre d'un autre rôle arrête la migration.
+- `role_api` et `role_ingestion` peuvent modifier `courses.heure_depart` (mise
+  à jour du programme) : l'heure de gel des pronostics publiés en dépend.
+- Le downgrade retire la RLS et les droits : jamais en production.
+
+Modifiée après publication sur la branche (audit du 2026-12-26) : aucune base
+PostgreSQL n'est encore à cette révision hors des tests (production SQLite,
+où cette révision ne fait rien).
 
 Revision ID: 0002_schemas_roles_droits
 Revises: 0001_baseline
@@ -128,10 +142,15 @@ def upgrade() -> None:
     # Rôles globaux au serveur : peut-être déjà créés par une autre base, ou
     # au même instant par une migration concurrente (duplicate_object,
     # unique_violation). Un rôle préexistant est ramené aux attributs voulus.
+    # CREATE ROLE n'est tenté que si le rôle manque : PostgreSQL vérifie
+    # CREATEROLE avant l'existence, et l'utilisateur de migration n'a pas
+    # besoin de CREATEROLE quand les rôles ont été créés une fois pour toutes.
     for role in ROLES:
         op.execute(
             "DO $$ BEGIN "
+            f"IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN "
             f"CREATE ROLE {role} NOLOGIN; "
+            "END IF; "
             "EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; "
             "END $$"
         )
@@ -142,6 +161,18 @@ def upgrade() -> None:
             f"IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}' AND (rolcanlogin OR rolsuper "
             "OR rolbypassrls OR rolcreatedb OR rolcreaterole)) THEN "
             f"ALTER ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; "
+            "END IF; END $$"
+        )
+        # Un rôle préexistant membre d'un autre rôle (pg_write_all_data, un
+        # rôle d'administration…) en hériterait les droits, hors matrice : la
+        # migration s'arrête plutôt que de le laisser passer.
+        op.execute(
+            "DO $$ DECLARE groupes text; BEGIN "
+            "SELECT string_agg(g.rolname, ', ') INTO groupes FROM pg_auth_members m "
+            "JOIN pg_roles r ON r.oid = m.member JOIN pg_roles g ON g.oid = m.roleid "
+            f"WHERE r.rolname = '{role}'; "
+            "IF groupes IS NOT NULL THEN "
+            f"RAISE EXCEPTION 'Rôle {role} membre de % : il hériterait de droits hors de la matrice', groupes; "
             "END IF; END $$"
         )
 

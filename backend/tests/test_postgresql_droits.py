@@ -352,6 +352,96 @@ def test_aucun_role_ne_reecrit_pronostics_ni_instantanes(proprietaire, course, r
     refuse(proprietaire, role, "DELETE FROM courses.prediction_runs")
 
 
+@pytest.mark.parametrize("role", ["role_api", "role_ingestion"])
+def test_supprimer_une_course_qui_a_des_pronostics_est_refuse(proprietaire, course, role):
+    """Pas de cascade : DELETE sur courses ne peut pas emporter de pronostic publié."""
+    _run(proprietaire, "ml")
+    with pytest.raises(DBAPIError) as erreur:
+        executer(proprietaire, role, "DELETE FROM courses.courses")
+    assert erreur.value.orig.sqlstate == "23503"  # foreign_key_violation
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(text("SELECT count(*) FROM courses.prediction_runs")).scalar() == 1
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_aucun_role_applicatif_ne_contourne_la_rls(proprietaire, role):
+    """Ni super-utilisateur, ni BYPASSRLS, ni propriétaire (même par héritage)
+    d'une table de `courses`, ni membre d'un autre rôle."""
+    with proprietaire.connect() as connexion:
+        attributs = connexion.execute(text(
+            "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolcanlogin FROM pg_roles WHERE rolname = :r"
+        ), {"r": role}).one()
+        proprietaire_de = connexion.execute(text(
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'courses' AND pg_has_role(:r, c.relowner, 'USAGE')"
+        ), {"r": role}).scalar()
+        groupes = connexion.execute(text(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = :r"
+        ), {"r": role}).scalar()
+    assert tuple(attributs) == (False, False, False, False, False)
+    assert proprietaire_de == 0
+    assert groupes == 0
+
+
+# -- utilisateur de migration et rôles préexistants
+
+def _base_vide() -> str:
+    """Base PostgreSQL vide (sans révision), supprimée à la fin du test."""
+    nom = f"{conftest.PREFIXE_BASES}vide_{next(conftest._compteur)}"
+    with conftest._moteur_admin().connect() as connexion:
+        connexion.execute(text(f'CREATE DATABASE "{nom}"'))
+    conftest._bases_postgres.append(nom)
+    return nom
+
+
+def test_migration_par_un_proprietaire_sans_superuser_ni_createrole():
+    """Les rôles existent déjà (créés une fois) : l'utilisateur de migration,
+    ni super-utilisateur ni CREATEROLE, migre jusqu'à head et possède les tables."""
+    import secrets
+    from sqlalchemy.engine import make_url
+
+    nom = _base_vide()
+    utilisateur = f"{conftest.PREFIXE_BASES}migration"
+    mot_de_passe = secrets.token_hex(16)  # jetable, jamais affiché
+    admin = conftest._moteur_admin()
+    with admin.connect() as connexion:
+        connexion.execute(text(f"DROP ROLE IF EXISTS {utilisateur}"))
+        connexion.execute(text(
+            f"CREATE ROLE {utilisateur} LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD '{mot_de_passe}'"))
+        connexion.execute(text(f'ALTER DATABASE "{nom}" OWNER TO {utilisateur}'))
+    url = make_url(conftest.URL_POSTGRES_TEST).set(
+        database=nom, username=utilisateur, password=mot_de_passe).render_as_string(hide_password=False)
+    try:
+        command.upgrade(migration.config_alembic(url), "head")
+        engine = creer_moteur(url)
+        with engine.connect() as connexion:
+            proprietaires = connexion.execute(text(
+                "SELECT DISTINCT pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n "
+                "ON n.oid = c.relnamespace WHERE n.nspname = 'courses' AND c.relkind = 'r'")).scalars().all()
+        assert migration.revision_a_jour(engine)
+        engine.dispose()
+        assert proprietaires == [utilisateur]
+    finally:
+        conftest.supprimer_base_postgres(nom)
+        conftest._bases_postgres.remove(nom)
+        with admin.connect() as connexion:
+            connexion.execute(text(f"DROP ROLE IF EXISTS {utilisateur}"))
+
+
+def test_role_preexistant_membre_d_un_autre_role_arrete_la_migration():
+    nom = _base_vide()
+    admin = conftest._moteur_admin()
+    with admin.connect() as connexion:
+        connexion.execute(text("GRANT pg_read_all_data TO role_backoffice"))
+    try:
+        with pytest.raises(DBAPIError) as erreur:
+            command.upgrade(migration.config_alembic(conftest.url_base_postgres(nom)), "head")
+        assert "role_backoffice membre de pg_read_all_data" in str(erreur.value)
+    finally:
+        with admin.connect() as connexion:
+            connexion.execute(text("REVOKE pg_read_all_data FROM role_backoffice"))
+
+
 @pytest.mark.parametrize("role", ROLES)
 def test_aucun_role_ne_fait_de_ddl(proprietaire, role):
     refuse(proprietaire, role, "CREATE TABLE courses.x (id integer)")
