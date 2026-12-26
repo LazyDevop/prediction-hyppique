@@ -333,9 +333,121 @@ def test_backoffice_lit_sans_ecrire(proprietaire, course):
     ("role_ingestion", "live", "app"),
 ])
 def test_ligne_fille_controlee_par_la_variante_du_run_parent(proprietaire, course, role, permise, interdite):
-    executer(proprietaire, role, INSERER_CHEVAL, r=_run(proprietaire, permise))
-    message = refuse(proprietaire, role, INSERER_CHEVAL, r=_run(proprietaire, interdite))
-    assert "row-level security" in message
+    # Run et cheval dans la même transaction : sinon le scellement (0003)
+    # refuserait avant que la RLS ne soit consultée.
+    _run_et_cheval(proprietaire, role, permise)
+    with pytest.raises(DBAPIError) as erreur:
+        _run_et_cheval(proprietaire, role, interdite)
+    assert erreur.value.orig.sqlstate == REFUS
+    assert "row-level security" in str(erreur.value.orig)
+
+
+def _run_et_cheval(engine, role: str, variante: str, savepoint: bool = False) -> int:
+    """Run écrit par le propriétaire puis cheval inséré sous `role`, dans une
+    seule transaction (comme le Repository) ; `savepoint` : le run est écrit
+    dans une sous-transaction."""
+    with engine.begin() as connexion:
+        if savepoint:
+            with connexion.begin_nested():
+                run_id = connexion.execute(text(INSERER_RUN + " RETURNING id"), {"v": variante}).scalar_one()
+        else:
+            run_id = connexion.execute(text(INSERER_RUN + " RETURNING id"), {"v": variante}).scalar_one()
+        connexion.execute(text(f"SET LOCAL ROLE {role}"))
+        connexion.execute(text(INSERER_CHEVAL), {"r": run_id})
+    return run_id
+
+
+def _chevaux(engine, run_id: int) -> int:
+    with engine.connect() as connexion:
+        return connexion.execute(text(
+            "SELECT count(*) FROM courses.prediction_chevaux WHERE run_id = :r"), {"r": run_id}).scalar()
+
+
+# -- pronostic scellé dès son commit (révision 0003, anomalie N1 de l'audit)
+
+SCELLE = "23514"  # check_violation, levé par le trigger pronostic_scelle
+
+
+@pytest.mark.parametrize("role, variante", [
+    ("role_ingestion", "live"),
+    ("role_ingestion", "rejeu"),
+    ("role_pronostics", "ml"),
+    ("role_api", "app"),
+])
+def test_aucun_cheval_ajoute_a_un_run_deja_publie(proprietaire, course, role, variante):
+    """La RLS accepterait la ligne (bonne variante) : le scellement la refuse."""
+    run_id = _run_et_cheval(proprietaire, role, variante)
+    with pytest.raises(DBAPIError) as erreur:
+        executer(proprietaire, role, INSERER_CHEVAL.replace("VALUES (:r, 1,", "VALUES (:r, 2,"), r=run_id)
+    assert erreur.value.orig.sqlstate == SCELLE
+    assert "scellé" in str(erreur.value.orig)
+    assert _chevaux(proprietaire, run_id) == 1
+
+
+def test_meme_le_proprietaire_n_ajoute_rien_a_un_run_publie(proprietaire, course):
+    run_id = _run(proprietaire, "ml")
+    with pytest.raises(DBAPIError) as erreur:
+        with proprietaire.begin() as connexion:
+            connexion.execute(text(INSERER_CHEVAL), {"r": run_id})
+    assert erreur.value.orig.sqlstate == SCELLE
+    assert _chevaux(proprietaire, run_id) == 0
+
+
+def test_run_et_chevaux_dans_le_meme_savepoint_acceptes(proprietaire, course):
+    with proprietaire.begin() as connexion:
+        with connexion.begin_nested():
+            run_id = connexion.execute(text(INSERER_RUN + " RETURNING id"), {"v": "ml"}).scalar_one()
+            connexion.execute(text("SET LOCAL ROLE role_pronostics"))
+            connexion.execute(text(INSERER_CHEVAL), {"r": run_id})
+    assert _chevaux(proprietaire, run_id) == 1
+
+
+def test_run_d_un_savepoint_libere_ouvert_jusqu_au_commit(proprietaire, course):
+    """Le xid d'un SAVEPOINT dépasse celui de la transaction principale :
+    le trigger ne doit pas le prendre pour un xid d'une époque passée."""
+    run_id = _run_et_cheval(proprietaire, "role_pronostics", "ml", savepoint=True)
+    assert _chevaux(proprietaire, run_id) == 1
+    with pytest.raises(DBAPIError) as erreur:
+        executer(proprietaire, "role_pronostics", INSERER_CHEVAL, r=run_id)
+    assert erreur.value.orig.sqlstate == SCELLE
+
+
+EPOQUE = 2 ** 32
+
+
+@pytest.mark.parametrize("bas, reference, attendu", [
+    (10, 5 * EPOQUE + 10, 5 * EPOQUE + 10),                        # transaction principale
+    (12, 5 * EPOQUE + 10, 5 * EPOQUE + 12),                        # SAVEPOINT, xid plus grand
+    (3, 5 * EPOQUE + EPOQUE - 6, 6 * EPOQUE + 3),                   # SAVEPOINT passé à l'époque suivante
+    (EPOQUE - 6, 6 * EPOQUE + 5, 5 * EPOQUE + EPOQUE - 6),          # run ancien, époque précédente
+    (7, 10, 7),                                                    # run plus ancien, même époque
+    (2 ** 31 + 20, 10, 2 ** 31 + 20 - EPOQUE),                     # au-delà de 2^31 : passé (négatif, refusé)
+])
+def test_xid_complet_aux_frontieres_d_epoque(proprietaire, bas, reference, attendu):
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(text("SELECT courses.xid_complet(:b, :r)"),
+                                 {"b": bas, "r": reference}).scalar() == attendu
+
+
+def test_run_inexistant_refuse(proprietaire, course):
+    # Sous un rôle, la RLS (EXISTS sur le run) refuse d'abord ; le
+    # propriétaire, hors RLS, bute sur la clé étrangère.
+    refuse(proprietaire, "role_api", INSERER_CHEVAL, r=999999)
+    with pytest.raises(DBAPIError) as erreur:
+        with proprietaire.begin() as connexion:
+            connexion.execute(text(INSERER_CHEVAL), {"r": 999999})
+    assert erreur.value.orig.sqlstate == "23503"
+
+
+def test_scellement_retire_par_le_downgrade_et_remis_par_l_upgrade(url, proprietaire):
+    config = migration.config_alembic(url)
+    requete = text("SELECT count(*) FROM pg_trigger WHERE tgname = 'pronostic_scelle' AND NOT tgisinternal")
+    command.downgrade(config, "0002_schemas_roles_droits")
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(requete).scalar() == 0
+    command.upgrade(config, "head")
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(requete).scalar() == 1
 
 
 # -- jamais réécrits, ni DDL, ni comptes/audit

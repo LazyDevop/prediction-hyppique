@@ -15,6 +15,7 @@ copie des données, le service `postgres` du compose, les sauvegardes
 | SQL brut (`text()`) | tables sans schéma | idem, via `search_path=courses,public` |
 | `alembic_version` | dans la base | `public.alembic_version` (`version_table_schema` explicite), lisible par les cinq rôles |
 | Révision `0002_schemas_roles_droits` | ne fait rien | schémas `comptes` et `audit` (vides), rôles NOLOGIN, droits, RLS |
+| Révision `0003_pronostics_scelles` | ne fait rien | trigger `pronostic_scelle` : aucun cheval ajouté à un run déjà validé |
 | Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | refusée : arrive avec 7.2-B (aucune migration sans sauvegarde) |
 
 Toutes les différences de connexion sont dans `backend/app/data/base_donnees.py`
@@ -91,7 +92,15 @@ Constatées sur PostgreSQL 17, pas seulement lues dans le code :
 - **`role_api` et `role_ingestion` peuvent modifier `courses.heure_depart`**
   (mise à jour du programme) : l'heure de gel des pronostics publiés en
   dépend. À surveiller dans le journal d'audit (7.10).
-- **Jamais de downgrade de 0002 en production** : il retire la RLS et les droits.
+- **Un pronostic est scellé dès son commit** (révision 0003). La RLS ne
+  vérifiait que la variante du run parent : un rôle pouvait ajouter des
+  chevaux à un run déjà publié. Le trigger `pronostic_scelle` refuse toute
+  ligne de `prediction_chevaux` dont le run n'a pas été écrit par la
+  transaction en cours (SAVEPOINT compris), propriétaire compris. Un run et
+  ses chevaux s'écrivent donc toujours en une transaction, comme le fait
+  `Repository`.
+- **Jamais de downgrade de 0002 ni de 0003 en production** : ils retirent la
+  RLS, les droits ou le scellement.
 
 ## Arrêter
 

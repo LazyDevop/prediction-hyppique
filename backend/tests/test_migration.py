@@ -785,7 +785,7 @@ def test_sqlite_master_identique_a_la_baseline_d_avant_les_schemas(tmp_path):
 
 def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_path):
     """Base de production (estampillée à la baseline, avec des lignes) :
-    0002 ne fait rien sur SQLite."""
+    0002 et 0003 ne font rien sur SQLite."""
     chemin = tmp_path / "production.db"
     config = migration.config_alembic(_url(chemin))
     command.upgrade(config, migration.REVISION_BASELINE)

@@ -381,3 +381,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2a-postgresql-schemas-roles.md`
   summary: Before 7.2-B cutover, decide FORCE ROW LEVEL SECURITY (or a startup check that services never connect as the table owner) and ALTER DEFAULT PRIVILEGES FOR ROLE <migration user>, since RLS and default grants silently stop applying if a service or a later migration runs as another user.
   evidence: Blind and edge-case reviews of 7.2-A; LOGIN users do not exist until 7.2-B, so the risk only becomes real at cutover. Listed in docs/postgresql-dev.md.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2c-timestamptz.md`
+  summary: When 7.2-C (commit 33ab682, branch feat/7-2c-timestamptz) is cherry-picked onto integration/7-2a-postgresql, its revision `0003_instants_timestamptz` must become `0004_…` with `down_revision = '0003_pronostics_scelles'`, or Alembic will see two heads.
+  evidence: Revision 0003_pronostics_scelles was added on the integration branch by the 7.2-A audit (2026-12-26), after 7.2-C was written on top of d4af039.
+
+- source_spec: none
+  summary: Remaining low findings of the 7.2-A audit (2026-12-26): `search_path=courses,public` while the migration never runs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` (harmless on PostgreSQL 15+, a shadowing risk on older servers); no index on `participations.cheval_id` nor `performances_historiques.participation_id` (each delete scans the table, no cascade); `role_api` and `role_ingestion` can update `courses.heure_depart`, which moves the freeze time of published forecasts (track in 7.10 or lock once a forecast exists); `search_path` set through libpq `options` does not survive PgBouncer transaction pooling (decide in 7.2-B).
+  evidence: Phase 1 audit of d4af039; N1 (rows appended to a published run) fixed by revision 0003_pronostics_scelles, E1 (table owner bypasses RLS) left to 7.2-B.
