@@ -1,4 +1,8 @@
 import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -212,23 +216,84 @@ def fuseau_paris(monkeypatch):
     time.tzset()
 
 
-def test_get_participants_horodate_les_cotes_en_utc_naif(monkeypatch, no_network, fuseau_paris):
+def test_get_participants_horodate_les_cotes_en_utc(monkeypatch, no_network, fuseau_paris):
     monkeypatch.setattr(pmu_client, "_get", lambda endpoint: _load("participants_15012022_R1_C1.json"))
 
     partants = pmu_client.get_participants(pmu_client.date(2022, 1, 15), 1, 1)
 
     cheval = next(p for p in partants if p.num_pmu == 1)
-    # dateRapport 1642249685000 / 1642251809000 (epoch ms) : indépendant du
-    # fuseau de la machine.
-    assert cheval.cote_reference_le == pmu_client.datetime(2022, 1, 15, 12, 28, 5)
-    assert cheval.cote_direct_le == pmu_client.datetime(2022, 1, 15, 13, 3, 29)
-    assert cheval.cote_reference_le.tzinfo is None
-    assert cheval.cote_direct_le.tzinfo is None
+    # dateRapport 1642249685000 / 1642251809000 (epoch ms) : instant UTC
+    # conscient, indépendant du fuseau de la machine (story 7.2-C).
+    assert cheval.cote_reference_le == datetime(2022, 1, 15, 12, 28, 5, tzinfo=timezone.utc)
+    assert cheval.cote_direct_le == datetime(2022, 1, 15, 13, 3, 29, tzinfo=timezone.utc)
+    assert cheval.cote_reference_le.utcoffset().total_seconds() == 0
+    assert cheval.cote_direct_le.utcoffset().total_seconds() == 0
 
 
-@pytest.mark.parametrize("brut", ["1642249685000", True, None])
+def test_get_programme_heure_de_depart_en_utc(monkeypatch, no_network, fuseau_paris):
+    monkeypatch.setattr(pmu_client, "_get", lambda endpoint: _load("programme_15012022.json"))
+
+    courses = pmu_client.get_programme(pmu_client.date(2022, 1, 15))
+
+    premiere = next(c for c in courses if c.numero_reunion == 1 and c.numero_course == 1)
+    # heureDepart 1642251660000 : 13 h 01 UTC (14 h 01 à Paris).
+    assert premiere.heure_depart == datetime(2022, 1, 15, 13, 1, tzinfo=timezone.utc)
+    assert premiere.heure_depart.utcoffset().total_seconds() == 0
+
+
+# Fuseau de Paris pour un processus fils : nom IANA sous POSIX ; sous
+# Windows, le CRT ne lit que la forme POSIX courte. CET-1CEST n'a pas de
+# règles de changement d'heure (le CRT applique celles des États-Unis) : il
+# ne vaut que pour l'instant d'hiver testé ici (15 janvier).
+TZ_PARIS = "CET-1CEST" if os.name == "nt" else "Europe/Paris"
+ZONEINFO_PARIS = Path("/usr/share/zoneinfo/Europe/Paris")
+DOSSIER_BACKEND = Path(__file__).resolve().parents[1]
+_SCRIPT_FUSEAU = """
+import json, sys
+from datetime import datetime
+from app.data import pmu_client
+ms = 1642251660000
+print(json.dumps({
+    "locale": datetime.fromtimestamp(ms / 1000).isoformat(),
+    "instant": pmu_client._epoch_ms_to_instant(ms).isoformat(),
+}))
+"""
+
+
+@pytest.mark.skipif(os.name != "nt" and not ZONEINFO_PARIS.exists(),
+                    reason="tzdata absent (/usr/share/zoneinfo/Europe/Paris) : TZ retomberait sur UTC")
+def test_epoch_pmu_sur_une_machine_a_paris_meme_instant_utc():
+    """Processus lancé avec TZ=Paris (vrai sur toute plateforme, sans
+    time.tzset) : le même instant UTC conscient que sur une machine en UTC."""
+    # Le fils importe `app` depuis le dossier backend, quel que soit le
+    # dossier courant de pytest.
+    chemin = os.pathsep.join(filter(None, [str(DOSSIER_BACKEND), os.environ.get("PYTHONPATH")]))
+    env = dict(os.environ, TZ=TZ_PARIS, PYTHONPATH=chemin)
+    sortie = subprocess.run(
+        [sys.executable, "-c", _SCRIPT_FUSEAU], env=env, capture_output=True, text=True, check=True,
+        cwd=DOSSIER_BACKEND,
+    ).stdout
+    resultat = json.loads(sortie.strip().splitlines()[-1])
+    # Le fuseau s'applique bien au processus : l'heure locale naïve est celle de Paris.
+    assert resultat["locale"] == "2022-01-15T14:01:00"
+    assert resultat["instant"] == "2022-01-15T13:01:00+00:00"
+
+
+@pytest.mark.parametrize("brut", ["1642249685000", True, None, [1642249685000]])
 def test_horodatage_non_numerique_ignore(brut):
-    assert pmu_client._epoch_ms_to_utc_naive(brut) is None
+    assert pmu_client._epoch_ms_to_instant(brut) is None
+
+
+def test_heure_de_depart_non_numerique_n_interrompt_pas_le_programme(monkeypatch, no_network):
+    programme = _load("programme_15012022.json")
+    programme["programme"]["reunions"][0]["courses"][0]["heureDepart"] = "13:01"
+    monkeypatch.setattr(pmu_client, "_get", lambda endpoint: programme)
+
+    courses = pmu_client.get_programme(pmu_client.date(2022, 1, 15))
+
+    premiere = next(c for c in courses if c.numero_reunion == 1 and c.numero_course == 1)
+    assert premiere.heure_depart is None
+    assert any(c.heure_depart is not None for c in courses)
 
 
 def test_get_participants_sans_rapport_horodatage_absent(monkeypatch, no_network):

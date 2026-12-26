@@ -28,7 +28,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.data.models import Cheval, Course, Participation, PerformanceHistorique
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
 from app.data.repository import Repository
@@ -486,13 +486,13 @@ def _analyse(num_pmu, probabilite, cote=None):
 
 
 def test_courses_evaluables_retient_le_dernier_pronostic_avant_le_depart(repo):
-    depart = datetime(2026, 1, 15, 14, 0)
+    depart = utc(2026, 1, 15, 14, 0)
     course = _course_avec_partants(repo, depart)
-    repo.save_prediction_run(course.id, [_analyse(1, 0.3), _analyse(2, 0.7)], "live", datetime(2026, 1, 15, 9, 0), [])
+    repo.save_prediction_run(course.id, [_analyse(1, 0.3), _analyse(2, 0.7)], "live", utc(2026, 1, 15, 9, 0), [])
     repo.save_prediction_run(course.id, [_analyse(1, 0.8, cote=2.0), _analyse(2, 0.2)], "live",
-                             datetime(2026, 1, 15, 13, 0), ["terrain_du_jour"])
+                             utc(2026, 1, 15, 13, 0), ["terrain_du_jour"])
     # Postérieur au départ : ne doit jamais compter comme pronostic.
-    repo.save_prediction_run(course.id, [_analyse(1, 0.1), _analyse(2, 0.9)], "live", datetime(2026, 1, 15, 15, 0), [])
+    repo.save_prediction_run(course.id, [_analyse(1, 0.1), _analyse(2, 0.9)], "live", utc(2026, 1, 15, 15, 0), [])
     repo.update_resultats(course.id, [make_partant_info(num_pmu=1, ordre_arrivee=1),
                                       make_partant_info(num_pmu=2, ordre_arrivee=2)], True)
 
@@ -512,8 +512,8 @@ def test_courses_evaluables_ignore_les_courses_sans_pronostic_ou_sans_heure(repo
 
 
 def test_courses_evaluables_rejeu_ne_se_melange_pas_au_live(repo):
-    course = _course_avec_partants(repo, datetime(2026, 1, 15, 14, 0))
-    repo.save_prediction_run(course.id, [_analyse(1, 0.6), _analyse(2, 0.4)], "rejeu", datetime(2026, 1, 16, 10, 0), [])
+    course = _course_avec_partants(repo, utc(2026, 1, 15, 14, 0))
+    repo.save_prediction_run(course.id, [_analyse(1, 0.6), _analyse(2, 0.4)], "rejeu", utc(2026, 1, 16, 10, 0), [])
 
     assert repo.courses_evaluables("live") == []
     [predite] = repo.courses_evaluables("rejeu")
@@ -521,24 +521,24 @@ def test_courses_evaluables_rejeu_ne_se_melange_pas_au_live(repo):
 
 
 def test_save_prediction_run_ignore_les_outsiders_virtuels(repo):
-    course = _course_avec_partants(repo, datetime(2026, 1, 15, 14, 0))
+    course = _course_avec_partants(repo, utc(2026, 1, 15, 14, 0))
     virtuel = _analyse(None, 0.05)
 
     repo.save_prediction_run(course.id, [_analyse(1, 0.5), _analyse(2, 0.45), virtuel], "rejeu",
-                             datetime(2026, 1, 16, 10, 0), [])
+                             utc(2026, 1, 16, 10, 0), [])
 
     [predite] = repo.courses_evaluables("rejeu")
     assert [c.num_pmu for c in predite.chevaux] == [1, 2]
 
 
 def test_courses_evaluables_app_une_entree_par_utilisateur_avec_ses_indicateurs(repo):
-    course = _course_avec_partants(repo, datetime(2026, 1, 15, 14, 0))
-    repo.save_prediction_run(course.id, [_analyse(1, 0.5), _analyse(2, 0.5)], "app", datetime(2026, 1, 15, 10, 0), [],
+    course = _course_avec_partants(repo, utc(2026, 1, 15, 14, 0))
+    repo.save_prediction_run(course.id, [_analyse(1, 0.5), _analyse(2, 0.5)], "app", utc(2026, 1, 15, 10, 0), [],
                              installation_id="u1", donnees_modifiees=False)
-    repo.save_prediction_run(course.id, [_analyse(1, 0.9), _analyse(2, 0.1)], "app", datetime(2026, 1, 15, 11, 0), [],
+    repo.save_prediction_run(course.id, [_analyse(1, 0.9), _analyse(2, 0.1)], "app", utc(2026, 1, 15, 11, 0), [],
                              installation_id="u1", donnees_modifiees=True, reglages_par_defaut=False,
                              terrain_modifie=True, parametres={"contraste": 5})
-    repo.save_prediction_run(course.id, [_analyse(1, 0.2), _analyse(2, 0.8)], "app", datetime(2026, 1, 15, 12, 0), [],
+    repo.save_prediction_run(course.id, [_analyse(1, 0.2), _analyse(2, 0.8)], "app", utc(2026, 1, 15, 12, 0), [],
                              installation_id="u2", donnees_modifiees=False)
 
     predites = sorted(repo.courses_evaluables("app"), key=lambda p: p.installation_id)
@@ -549,8 +549,8 @@ def test_courses_evaluables_app_une_entree_par_utilisateur_avec_ses_indicateurs(
 
 
 def test_courses_evaluables_live_porte_l_identifiant_de_course(repo):
-    course = _course_avec_partants(repo, datetime(2026, 1, 15, 14, 0))
-    repo.save_prediction_run(course.id, [_analyse(1, 0.5), _analyse(2, 0.5)], "live", datetime(2026, 1, 15, 10, 0), [])
+    course = _course_avec_partants(repo, utc(2026, 1, 15, 14, 0))
+    repo.save_prediction_run(course.id, [_analyse(1, 0.5), _analyse(2, 0.5)], "live", utc(2026, 1, 15, 10, 0), [])
 
     [predite] = repo.courses_evaluables("live")
 
@@ -562,13 +562,13 @@ def test_courses_evaluables_live_porte_l_identifiant_de_course(repo):
 def test_save_partants_stocke_l_horodatage_des_cotes(repo):
     course = repo.upsert_course(make_course_info())
     repo.save_partants(course.id, [make_partant_info(
-        cote_reference_le=datetime(2026, 1, 15, 12, 30), cote_direct_le=datetime(2026, 1, 15, 13, 2),
+        cote_reference_le=utc(2026, 1, 15, 12, 30), cote_direct_le=utc(2026, 1, 15, 13, 2),
     )])
 
     with Session(repo.engine) as session:
         participation = session.query(Participation).one()
-    assert participation.cote_reference_le == datetime(2026, 1, 15, 12, 30)
-    assert participation.cote_direct_le == datetime(2026, 1, 15, 13, 2)
+    assert participation.cote_reference_le == utc(2026, 1, 15, 12, 30)
+    assert participation.cote_direct_le == utc(2026, 1, 15, 13, 2)
 
 
 def test_migration_ajoute_les_horodatages_de_cote_sans_perte(tmp_path):

@@ -18,6 +18,7 @@ import logging
 import os
 import shutil
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Union
 
@@ -153,6 +154,13 @@ def _bases_postgres_du_test():
 
 
 # -- aides communes aux deux dialectes
+
+def utc(*args: int) -> datetime:
+    """Instant UTC conscient (story 7.2-C) : `utc(2026, 11, 23, 14, 5)`. Les
+    instants relus en base le sont toujours ; écrire un instant naïf reste
+    permis (pris pour de l'UTC)."""
+    return datetime(*args, tzinfo=timezone.utc)
+
 
 def creer_base_migree(chemin: Union[str, os.PathLike]) -> str:
     """Base vide à la révision head ; renvoie son URL. SQLite : écrite à

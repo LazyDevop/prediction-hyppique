@@ -15,10 +15,11 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Callable, List, Optional, Set, Tuple
 
 from app.data import pmu_client
+from app.data.base_donnees import maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import Repository
 
@@ -77,8 +78,8 @@ def prendre_instantanes(
     manques_signales: Optional[Set[Tuple[int, int]]] = None,
     horloge: Optional[Callable[[], datetime]] = None,
 ) -> Bilan:
-    """Un passage. `maintenant` est l'heure locale naïve du conteneur, la
-    même horloge que `heure_depart` (comme predict.predire_courses_a_venir).
+    """Un passage. `maintenant` est l'instant UTC conscient, comparable à
+    `heure_depart` lu en base (comme predict.predire_courses_a_venir).
 
     `horloge` (facultatif) redonne l'heure courante sur la même horloge : la
     fenêtre est revérifiée juste avant la requête et à son retour, pour qu'un
@@ -124,7 +125,7 @@ def prendre_instantanes(
             _signaler_manque(bilan, course, cible, manques_signales, "fenêtre fermée avant la requête")
             continue
         try:
-            pris_le = datetime.now(timezone.utc).replace(tzinfo=None)  # juste avant la requête
+            pris_le = maintenant_utc()  # juste avant la requête
             partants = pmu_client.get_participants(course.date, course.numero_reunion, course.numero_course)
             if horloge() > fermeture:
                 _signaler_manque(bilan, course, cible, manques_signales, "réponse arrivée après la fenêtre")
@@ -157,7 +158,7 @@ def prendre_instantanes(
     return bilan
 
 
-def boucle(repository: Repository, passages: Optional[int] = None, horloge: Callable[[], datetime] = datetime.now,
+def boucle(repository: Repository, passages: Optional[int] = None, horloge: Callable[[], datetime] = maintenant_utc,
            attendre: Callable[[float], None] = time.sleep) -> None:
     """Passages successifs ; `passages` borne la boucle (tests). Une erreur
     d'un passage n'arrête jamais la boucle. Les manques signalés sont oubliés

@@ -8,13 +8,19 @@ Seul endroit qui distingue SQLite de PostgreSQL à la connexion :
 - SQLite : un seul espace de noms ; `schema_translate_map` envoie les trois
   schémas sur `None`, si bien que les modèles (déclarés `schema="courses"`)
   et les révisions Alembic produisent le même schéma qu'avant.
+
+Instants (story 7.2-C, AD-12) : `InstantUTC`, `timestamptz` sur PostgreSQL
+(session en `timezone=UTC`), texte UTC naïf inchangé sur SQLite ; toujours
+lu en UTC conscient. `maintenant_utc` est l'horloge par défaut des jobs.
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
-from sqlalchemy import BLANK_SCHEMA, MetaData, create_engine, event
+from sqlalchemy import BLANK_SCHEMA, DateTime, MetaData, create_engine, event
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.types import TypeDecorator
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +32,61 @@ SCHEMAS = (SCHEMA_COURSES, SCHEMA_COMPTES, SCHEMA_AUDIT)
 # d'alembic/env.py).
 SCHEMA_VERSION_POSTGRESQL = "public"
 SEARCH_PATH_POSTGRESQL = f"{SCHEMA_COURSES},public"
+# Fuseau de session PostgreSQL : un `timestamptz` lu ou casté en texte par du
+# SQL brut l'est en UTC, quel que soit le réglage du serveur.
+FUSEAU_SESSION_POSTGRESQL = "UTC"
 
 # SQLite : tous les schémas déclarés vers l'espace de noms unique.
 TRADUCTION_SQLITE: Dict[str, Optional[str]] = {schema: None for schema in SCHEMAS}
+
+
+def maintenant_utc() -> datetime:
+    """Instant courant, conscient, en UTC : l'horloge des jobs et des routes
+    (jamais `datetime.now()` naïf, qui dépend du fuseau de la machine)."""
+    return datetime.now(timezone.utc)
+
+
+def en_utc(valeur: Optional[datetime]) -> Optional[datetime]:
+    """`valeur` en UTC conscient ; naïve, elle est lue comme UTC (toutes les
+    lignes existantes et les horloges des conteneurs le sont)."""
+    if valeur is None:
+        return None
+    if valeur.tzinfo is None:
+        return valeur.replace(tzinfo=timezone.utc)
+    return valeur.astimezone(timezone.utc)
+
+
+class InstantUTC(TypeDecorator):
+    """Instant (AD-12). PostgreSQL : `timestamptz`. SQLite : DATETIME, texte
+    UTC naïf identique à l'existant (tris et comparaisons textuelles, comme
+    `cree_le <= heure_depart`, inchangés). À l'écriture, une valeur consciente
+    est convertie en UTC, une valeur naïve est prise pour de l'UTC ; une
+    chaîne ISO 8601 est lue puis traitée de même ; une `date` seule ou tout
+    autre type est refusé (TypeError). À la lecture, toujours UTC conscient."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        return dialect.type_descriptor(DateTime(timezone=dialect.name == "postgresql"))
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            # Sinon stockée telle quelle (décalage compris) : tris et
+            # comparaisons textuelles faussés sur SQLite.
+            value = datetime.fromisoformat(value)
+        elif not isinstance(value, datetime):
+            # Une `date` n'est pas un instant (minuit de quel fuseau ?).
+            raise TypeError(f"InstantUTC attend un datetime, reçu {type(value).__name__} : {value!r}")
+        value = en_utc(value)
+        return value.replace(tzinfo=None) if dialect.name == "sqlite" else value
+
+    def process_result_value(self, value, dialect):
+        if value is None or not isinstance(value, datetime):
+            return value
+        return en_utc(value)
 
 
 def est_sqlite(engine_ou_url) -> bool:
@@ -78,21 +136,32 @@ def creer_moteur(url: str, wal: bool = True, search_path: bool = True, **kwargs)
 
     SQLite : `check_same_thread=False`, carte de traduction des schémas, et
     les pragmas (WAL + busy_timeout ; busy_timeout seul si `wal=False`, pour
-    Alembic). PostgreSQL : `search_path=courses,public`, sauf si
-    `search_path=False` (Alembic : tout y est qualifié, et l'autogenerate
-    ignorerait le schéma par défaut de la connexion). `kwargs` va tel quel à
-    `create_engine` (ex. `poolclass`)."""
+    Alembic). PostgreSQL : session en `timezone=UTC`, et
+    `search_path=courses,public` sauf si `search_path=False` (Alembic : tout
+    y est qualifié, et l'autogenerate ignorerait le schéma par défaut de la
+    connexion). `kwargs` va à `create_engine` (ex. `poolclass`) ; un
+    `connect_args` fourni est fusionné avec ces réglages (une `options`
+    PostgreSQL existante est complétée, pas remplacée)."""
+    connect_args = dict(kwargs.pop("connect_args", None) or {})
     if est_sqlite(url):
+        connect_args.setdefault("check_same_thread", False)
         engine = create_engine(
             url,
-            connect_args={"check_same_thread": False},
+            connect_args=connect_args,
             execution_options={"schema_translate_map": TRADUCTION_SQLITE},
             **kwargs,
         )
         event.listen(engine, "connect", _pragmas_sqlite if wal else _busy_timeout_sqlite)
         return engine
-    if search_path and make_url(url).get_backend_name() == "postgresql":
-        return create_engine(url, connect_args={"options": f"-c search_path={SEARCH_PATH_POSTGRESQL}"}, **kwargs)
+    if make_url(url).get_backend_name() == "postgresql":
+        options = f"-c timezone={FUSEAU_SESSION_POSTGRESQL}"
+        if search_path:
+            options += f" -c search_path={SEARCH_PATH_POSTGRESQL}"
+        existantes = connect_args.get("options")
+        connect_args["options"] = f"{existantes} {options}" if existantes else options
+        return create_engine(url, connect_args=connect_args, **kwargs)
+    if connect_args:
+        kwargs["connect_args"] = connect_args
     return create_engine(url, **kwargs)
 
 

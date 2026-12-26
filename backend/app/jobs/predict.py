@@ -11,6 +11,7 @@ import logging
 from datetime import date, datetime
 from typing import List, Optional
 
+from app.data.base_donnees import maintenant_utc
 from app.data.models import Course
 from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
@@ -79,9 +80,9 @@ def main() -> None:
     repository = Repository()
     exiger_base_a_jour(repository)
     if args.rejouer:
-        rejouer(repository, args.rejouer, datetime.now())
+        rejouer(repository, args.rejouer, maintenant_utc())
     else:
-        predire_courses_a_venir(repository, datetime.now())
+        predire_courses_a_venir(repository, maintenant_utc())
 
 
 if __name__ == "__main__":

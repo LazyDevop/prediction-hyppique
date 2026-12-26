@@ -87,9 +87,9 @@ def _peupler(engine) -> None:
     """Quelques lignes dans chaque table (SQL brut : indépendant des modèles)."""
     with engine.begin() as conn:
         conn.execute(text(
-            "INSERT INTO courses (id, date, numero_reunion, numero_course, hippodrome, discipline, finalisee, source) "
-            "VALUES (1, '2026-11-14', 1, 1, 'DEAUVILLE', 'plat', 0, 'pmu'), "
-            "(2, '2026-11-14', 1, 2, 'DEAUVILLE', 'plat', 0, 'pmu')"
+            "INSERT INTO courses (id, date, numero_reunion, numero_course, hippodrome, discipline, finalisee, source, "
+            "heure_depart) VALUES (1, '2026-11-14', 1, 1, 'DEAUVILLE', 'plat', 0, 'pmu', '2026-11-14 15:00:00'), "
+            "(2, '2026-11-14', 1, 2, 'DEAUVILLE', 'plat', 0, 'pmu', NULL)"
         ))
         conn.execute(text("INSERT INTO chevaux (id, nom_normalise) VALUES (1, 'ALPHA'), (2, 'BETA')"))
         conn.execute(text(
@@ -785,7 +785,7 @@ def test_sqlite_master_identique_a_la_baseline_d_avant_les_schemas(tmp_path):
 
 def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_path):
     """Base de production (estampillée à la baseline, avec des lignes) :
-    0002 et 0003 ne font rien sur SQLite."""
+    0002, 0003 et 0004 ne font rien sur SQLite (instants : texte inchangé)."""
     chemin = tmp_path / "production.db"
     config = migration.config_alembic(_url(chemin))
     command.upgrade(config, migration.REVISION_BASELINE)
@@ -793,6 +793,7 @@ def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_p
     _peupler(engine)
     engine.dispose()
     schema_avant, lignes_avant = _sqlite_master(chemin), _compter(chemin)
+    instants_avant = _instants_texte(chemin)
 
     command.upgrade(config, "head")
 
@@ -800,6 +801,26 @@ def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_p
     assert _sqlite_master(chemin) == schema_avant
     assert _compter(chemin) == lignes_avant
     assert sum(lignes_avant.values()) > 0
+    assert _instants_texte(chemin) == instants_avant
+    assert instants_avant["prediction_runs.cree_le"] == [("2026-11-14 07:00:00", "text")]
+    assert instants_avant["courses.heure_depart"] == [("2026-11-14 15:00:00", "text"), (None, "null")]
+
+
+def _instants_texte(chemin: Path):
+    """Valeurs stockées des colonnes d'instant, avec leur type SQLite."""
+    colonnes = ("courses.heure_depart", "participations.cote_reference_le", "participations.cote_direct_le",
+                "prediction_runs.cree_le", "prediction_runs.donnees_le", "cotes_instantanees.pris_le",
+                "cotes_instantanees.cote_direct_le", "cotes_instantanees.cote_reference_le")
+    connexion = sqlite3.connect(str(chemin))
+    try:
+        return {
+            nom: connexion.execute(
+                f"SELECT {nom.split('.')[1]}, typeof({nom.split('.')[1]}) FROM {nom.split('.')[0]} ORDER BY id"
+            ).fetchall()
+            for nom in colonnes
+        }
+    finally:
+        connexion.close()
 
 
 def _where(index) -> str:

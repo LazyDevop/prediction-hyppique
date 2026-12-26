@@ -7,6 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.data.base_donnees import maintenant_utc
 from app.data.repository import Repository
 from app.engine.constants import terrain_coefficient
 from app.engine.scoring import HorseAnalysis
@@ -20,7 +21,8 @@ TOLERANCE_TERRAIN = 0.005
 
 
 def maintenant() -> datetime:
-    return datetime.now()
+    """Instant UTC conscient, comparable à `heure_depart` lu en base."""
+    return maintenant_utc()
 
 
 class ChevalPronostiqueIn(BaseModel):
