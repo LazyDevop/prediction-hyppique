@@ -24,6 +24,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine, make_url
 
 from app.data.base_donnees import schemas_applicatifs, schema_version
+from app.data import comptes_postgresql
 
 logger = logging.getLogger(__name__)
 
@@ -251,8 +252,17 @@ def restaurer(url: str, sauvegarde: Path) -> None:
 # -- garde des services et jobs
 
 def base_a_jour_sinon_signaler(repository) -> bool:
-    """Vrai si la base est à `head` ; sinon journalise l'erreur (et rien ne
-    doit être écrit)."""
+    """Vrai si le compte de connexion convient à un service (PostgreSQL,
+    story 7.2-B1) et si la base est à `head` ; sinon journalise l'erreur (et
+    rien ne doit être écrit)."""
+    try:
+        comptes_postgresql.verifier_compte_service(repository.engine)
+    except comptes_postgresql.CompteRefuse as erreur:
+        logger.error("%s ; aucune écriture", erreur)
+        return False
+    except Exception:
+        logger.exception("Compte de connexion invérifiable : aucune écriture")
+        return False
     try:
         if repository.revision_a_jour():
             return True

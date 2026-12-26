@@ -398,3 +398,35 @@
 - source_spec: none
   summary: Remaining low findings of the 7.2-A audit (2026-12-26): `search_path=courses,public` while the migration never runs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` (harmless on PostgreSQL 15+, a shadowing risk on older servers); no index on `participations.cheval_id` nor `performances_historiques.participation_id` (each delete scans the table, no cascade); `role_api` and `role_ingestion` can update `courses.heure_depart`, which moves the freeze time of published forecasts (track in 7.10 or lock once a forecast exists); `search_path` set through libpq `options` does not survive PgBouncer transaction pooling (decide in 7.2-B).
   evidence: Phase 1 audit of d4af039; N1 (rows appended to a published run) fixed by revision 0003_pronostics_scelles, E1 (table owner bypasses RLS) left to 7.2-B.
+
+- source_spec: none
+  summary: Story 7.2-B2 — `postgres` service in docker-compose with one DATABASE_URL per service (LOGIN users from 7.2-B1), daily `pg_dump` encrypted with `age` (public key on the host, copies outside the container, documented test restore), and the pre-migration backup in `demarrer_api.py` on PostgreSQL (refused today).
+  evidence: Split from 7.2-B on 2026-12-26 (owner decision): independently shippable after 7.2-B1, which provides the users and the startup guard.
+
+- source_spec: none
+  summary: Story 7.2-B3 — one-off job `migrer_vers_postgresql`: copy the SQLite data into PostgreSQL at head, identical row counts per table, sequences reset, SQLite kept read-only until the owner validates.
+  evidence: Split from 7.2-B on 2026-12-26 (owner decision); needs the table-owner model of 7.2-B1 (owner policies SELECT and INSERT under FORCE RLS) to copy forecasts.
+
+- source_spec: none
+  summary: Story 7.2-B4 — production cutover on the VPS: read-only audit and RAM measurement first, then single-writer switch (stop SQLite writers, migrate, verify counts, start services on PostgreSQL), with a written rollback to the kept SQLite file.
+  evidence: Split from 7.2-B on 2026-12-26 (owner decision); needs SSH access to the VPS, blocked from the owner's current network, and 7.2-B1 to B3.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
+  summary: The account guard accepts any single application role; it should also check the role expected by the service (ingestion job with `api_user` passes today and fails later on permissions). Wire it with the per-service URLs in 7.2-B2.
+  evidence: Edge-case review of 7.2-B1 (2026-12-26); `verifier_compte_service` has no notion of which service is calling.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
+  summary: The api's account is checked only by `scripts/demarrer_api.py`; an api started directly with uvicorn (dev, or a compose `command:` override) or with `--sans-serveur` never checks `DATABASE_URL`. Add the guard to the app lifespan and set `APP_ENV=production` on every compose service in 7.2-B2.
+  evidence: Blind and verification-gap reviews of 7.2-B1 (2026-12-26); only the `api` service sets APP_ENV in docker-compose.yml today.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
+  summary: TRUNCATE on `prediction_runs`, `prediction_chevaux` and `cotes_instantanees` is not covered by RLS and remains an owner right; a BEFORE TRUNCATE trigger raising an error would block an accidental wipe by the migration step.
+  evidence: Blind review of 7.2-B1 (2026-12-26); the spec's Design Notes accept TRUNCATE as an owner right, the owner can still drop the trigger, so it is defence in depth only.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
+  summary: Six LOGIN users with `CONNECTION LIMIT 20` allow 120 connections, above PostgreSQL's default `max_connections=100`; size limits, pools and `max_connections` together with the VPS RAM measurement in 7.2-B4.
+  evidence: Blind review of 7.2-B1 (2026-12-26); the VPS has 2 GB RAM.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
+  summary: Provisioning checks the memberships each provisioned user holds, but not who else is a member of `role_proprietaire` or of the application roles; a role added there by hand goes unnoticed until one of its services starts (and never, for an admin-only login). Report unexpected members on each provisioning run.
+  evidence: Blind review of 7.2-B1 (2026-12-26).

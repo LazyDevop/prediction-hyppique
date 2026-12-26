@@ -10,9 +10,18 @@ Avec `TEST_POSTGRES_URL` (ex. `postgresql+psycopg://postgres:test@localhost:5543
 voir docs/postgresql-dev.md) : les mêmes aides rendent une base PostgreSQL,
 créée par `CREATE DATABASE … TEMPLATE` depuis un gabarit migré à `head` ;
 le chemin reçu est alors ignoré. Les bases créées pendant un test sont
-supprimées à sa fin, les autres en fin de session."""
+supprimées à sa fin, les autres en fin de session.
+
+PostgreSQL (story 7.2-B1) : les rôles NOLOGIN sont provisionnés comme en
+production (`creer_roles` du script de provisionnement, sans utilisateur
+LOGIN), et chaque base appartient à `role_proprietaire`. Les tests se
+connectent en super-utilisateur : la garde des comptes des services
+(`verifier_compte_service`) est donc désactivée par
+GARDE_COMPTE_POSTGRESQL (fixture de session), sauf dans les tests qui la
+vérifient."""
 
 import atexit
+import functools
 import itertools
 import logging
 import os
@@ -27,6 +36,7 @@ from alembic import command
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
+from app.data.comptes_postgresql import ROLE_PROPRIETAIRE, VALEUR_ECHAPPEMENT, VARIABLE_ECHAPPEMENT
 from app.data.migration import config_alembic
 from app.data.repository import Repository
 
@@ -41,6 +51,26 @@ _gabarit_pg: Optional[str] = None  # PostgreSQL : nom de la base gabarit
 _admin: Optional[Engine] = None
 _compteur = itertools.count()
 _bases_postgres: List[str] = []
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _garde_des_comptes_desactivee():
+    """PostgreSQL : les tests se connectent en super-utilisateur, refusé par
+    la garde des comptes ; elle est désactivée pour la session (pytest
+    chargé, APP_ENV hors production), puis la variable est remise en état.
+    Les tests de la garde la retirent (monkeypatch)."""
+    if not postgres_actif():
+        yield
+        return
+    avant = os.environ.get(VARIABLE_ECHAPPEMENT)
+    os.environ[VARIABLE_ECHAPPEMENT] = VALEUR_ECHAPPEMENT
+    try:
+        yield
+    finally:
+        if avant is None:
+            os.environ.pop(VARIABLE_ECHAPPEMENT, None)
+        else:
+            os.environ[VARIABLE_ECHAPPEMENT] = avant
 
 
 def postgres_actif() -> bool:
@@ -112,14 +142,39 @@ def _balayer_bases_restantes() -> None:
             logger.warning("Base de test restante %s non supprimée (encore utilisée ?)", nom, exc_info=True)
 
 
+@functools.lru_cache(maxsize=1)
+def _charger_provisionnement():
+    """scripts/provisionner_postgresql.py (hors paquet), chargé une fois."""
+    import importlib.util
+
+    chemin = Path(__file__).resolve().parents[1] / "scripts" / "provisionner_postgresql.py"
+    spec = importlib.util.spec_from_file_location("provisionner_postgresql", chemin)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def provisionner_roles() -> None:
+    """Rôles NOLOGIN du serveur de test, comme le script d'administration."""
+    with _moteur_admin().connect() as connexion:
+        _charger_provisionnement().creer_roles(connexion.connection.driver_connection)
+
+
+def creer_base_vide_postgres(nom: str, template: Optional[str] = None) -> None:
+    """CREATE DATABASE, propriétaire `role_proprietaire` (comme en production)."""
+    gabarit = f' TEMPLATE "{template}"' if template else ""
+    with _moteur_admin().connect() as connexion:
+        connexion.execute(text(f'CREATE DATABASE "{nom}"{gabarit} OWNER {ROLE_PROPRIETAIRE}'))
+
+
 def _gabarit_postgres() -> str:
     global _gabarit_pg
     if _gabarit_pg is None:
         _balayer_bases_restantes()
+        provisionner_roles()
         nom = f"{PREFIXE_BASES}gabarit"
         supprimer_base_postgres(nom)
-        with _moteur_admin().connect() as connexion:
-            connexion.execute(text(f'CREATE DATABASE "{nom}"'))
+        creer_base_vide_postgres(nom)
         try:
             command.upgrade(config_alembic(url_base_postgres(nom)), "head")
         except BaseException:
@@ -133,8 +188,7 @@ def creer_base_postgres() -> str:
     """Nouvelle base PostgreSQL vide à head ; renvoie son URL."""
     gabarit = _gabarit_postgres()
     nom = f"{PREFIXE_BASES}{next(_compteur)}"
-    with _moteur_admin().connect() as connexion:
-        connexion.execute(text(f'CREATE DATABASE "{nom}" TEMPLATE "{gabarit}"'))
+    creer_base_vide_postgres(nom, template=gabarit)
     _bases_postgres.append(nom)
     return url_base_postgres(nom)
 
