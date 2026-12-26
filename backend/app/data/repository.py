@@ -5,12 +5,12 @@ import os
 from datetime import date, datetime
 from typing import Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import create_engine, event, inspect, text
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.data import migration
+from app.data.base_donnees import creer_moteur, insert_dialecte
 from app.data.models import (
     Base, CoteInstantanee, Course, Cheval, Participation, PerformanceHistorique, PredictionCheval, PredictionRun,
 )
@@ -49,23 +49,8 @@ def version_modele(parametres) -> Optional[str]:
         return None
     return "-".join(sha[:8] for sha in shas)
 
+
 DEFAULT_DATABASE_URL = "sqlite:///./hippique.db"
-
-
-def _pragmas_sqlite(dbapi_connection, _connection_record) -> None:
-    """WAL : les lectures du tableau de bord ne bloquent plus les écritures
-    des instantanés de cotes (et inversement) ; busy_timeout fait attendre
-    un verrou au lieu d'échouer aussitôt."""
-    cursor = dbapi_connection.cursor()
-    try:
-        # busy_timeout d'abord : le passage en WAL lui-même attend un verrou.
-        cursor.execute("PRAGMA busy_timeout=30000")
-        cursor.execute("PRAGMA journal_mode=WAL")
-        mode = cursor.fetchone()
-        if not mode or str(mode[0]).lower() != "wal":
-            logger.warning("SQLite : mode WAL indisponible (journal_mode=%s)", mode[0] if mode else None)
-    finally:
-        cursor.close()
 
 
 class Repository:
@@ -76,10 +61,13 @@ class Repository:
         réservé aux tests (create_all puis _migrate, comme avant Alembic)."""
         if database_url is None:
             database_url = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
-        self.engine = create_engine(database_url, connect_args={"check_same_thread": False})
-        if self.engine.dialect.name == "sqlite":
-            event.listen(self.engine, "connect", _pragmas_sqlite)
+        self.engine = creer_moteur(database_url)
         if creer_schema:
+            if self.engine.dialect.name != "sqlite":
+                raise ValueError(
+                    "creer_schema=True est réservé à SQLite (ancienne mise au format, tests) : "
+                    "sur PostgreSQL, le schéma vient d'Alembic (alembic upgrade head)"
+                )
             Base.metadata.create_all(self.engine)
             self._migrate()
 
@@ -301,7 +289,7 @@ class Repository:
                         cible_minutes, partant.num_pmu, course_id,
                     )
                     continue
-                stmt = sqlite_insert(CoteInstantanee).values(
+                stmt = insert_dialecte(self.engine, CoteInstantanee).values(
                     course_id=course_id,
                     participation_id=participation_id,
                     num_pmu=partant.num_pmu,
@@ -314,7 +302,8 @@ class Repository:
                     statut=partant.statut,
                     brut=json.dumps(partant.rapports_bruts, ensure_ascii=False) if partant.rapports_bruts else None,
                 ).on_conflict_do_nothing(index_elements=["participation_id", "cible_minutes"])
-                ecrites += session.execute(stmt).rowcount
+                # preserve_rowcount : sans lui, psycopg (PostgreSQL) rend -1.
+                ecrites += session.execute(stmt.execution_options(preserve_rowcount=True)).rowcount
             session.commit()
             return ecrites, ignores
 
@@ -715,7 +704,7 @@ class Repository:
                             PerformanceHistorique.date_course == perf.date,
                             PerformanceHistorique.hippodrome.is_distinct_from(perf.hippodrome),
                         ).delete(synchronize_session=False)
-                    stmt = sqlite_insert(PerformanceHistorique).values(**valeurs)
+                    stmt = insert_dialecte(self.engine, PerformanceHistorique).values(**valeurs)
                     stmt = stmt.on_conflict_do_update(
                         index_elements=["cheval_id", "date_course", "hippodrome"],
                         set_={k: v for k, v in valeurs.items() if k not in ("cheval_id", "date_course", "hippodrome")},

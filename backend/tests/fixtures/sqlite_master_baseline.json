@@ -1,0 +1,116 @@
+[
+ [
+  "index",
+  "ix_cotes_instantanees_course_id",
+  "cotes_instantanees",
+  "CREATE INDEX ix_cotes_instantanees_course_id ON cotes_instantanees (course_id)"
+ ],
+ [
+  "index",
+  "ix_prediction_chevaux_run_id",
+  "prediction_chevaux",
+  "CREATE INDEX ix_prediction_chevaux_run_id ON prediction_chevaux (run_id)"
+ ],
+ [
+  "index",
+  "ix_prediction_runs_course_id",
+  "prediction_runs",
+  "CREATE INDEX ix_prediction_runs_course_id ON prediction_runs (course_id)"
+ ],
+ [
+  "index",
+  "ix_prediction_runs_installation_id",
+  "prediction_runs",
+  "CREATE INDEX ix_prediction_runs_installation_id ON prediction_runs (installation_id)"
+ ],
+ [
+  "index",
+  "sqlite_autoindex_alembic_version_1",
+  "alembic_version",
+  null
+ ],
+ [
+  "index",
+  "sqlite_autoindex_chevaux_1",
+  "chevaux",
+  null
+ ],
+ [
+  "index",
+  "sqlite_autoindex_courses_1",
+  "courses",
+  null
+ ],
+ [
+  "index",
+  "sqlite_autoindex_participations_1",
+  "participations",
+  null
+ ],
+ [
+  "index",
+  "sqlite_autoindex_performances_historiques_1",
+  "performances_historiques",
+  null
+ ],
+ [
+  "index",
+  "uq_cotes_inst_participation_cible",
+  "cotes_instantanees",
+  "CREATE UNIQUE INDEX uq_cotes_inst_participation_cible ON cotes_instantanees (participation_id, cible_minutes)"
+ ],
+ [
+  "index",
+  "uq_prediction_runs_ml_version",
+  "prediction_runs",
+  "CREATE UNIQUE INDEX uq_prediction_runs_ml_version ON prediction_runs (course_id, horizon, modele_version) WHERE variante = 'ml'"
+ ],
+ [
+  "table",
+  "alembic_version",
+  "alembic_version",
+  "CREATE TABLE alembic_version (\n\tversion_num VARCHAR(32) NOT NULL, \n\tCONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)\n)"
+ ],
+ [
+  "table",
+  "chevaux",
+  "chevaux",
+  "CREATE TABLE chevaux (\n\tid INTEGER NOT NULL, \n\tnom_normalise VARCHAR(128) NOT NULL, \n\tsexe VARCHAR(16), \n\tdate_naissance_ou_age_connu VARCHAR(32), \n\trobe VARCHAR(64), \n\tPRIMARY KEY (id), \n\tUNIQUE (nom_normalise)\n)"
+ ],
+ [
+  "table",
+  "cotes_instantanees",
+  "cotes_instantanees",
+  "CREATE TABLE cotes_instantanees (\n\tid INTEGER NOT NULL, \n\tcourse_id INTEGER NOT NULL, \n\tparticipation_id INTEGER NOT NULL, \n\tnum_pmu INTEGER, \n\tcible_minutes INTEGER NOT NULL, \n\tpris_le DATETIME NOT NULL, \n\tcote_direct FLOAT, \n\tcote_direct_le DATETIME, \n\tcote_reference FLOAT, \n\tcote_reference_le DATETIME, \n\tstatut VARCHAR(32), \n\tbrut TEXT, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(course_id) REFERENCES courses (id), \n\tFOREIGN KEY(participation_id) REFERENCES participations (id)\n)"
+ ],
+ [
+  "table",
+  "courses",
+  "courses",
+  "CREATE TABLE courses (\n\tid INTEGER NOT NULL, \n\tdate DATE NOT NULL, \n\theure_depart DATETIME, \n\tnumero_reunion INTEGER, \n\tnumero_course INTEGER, \n\tlibelle VARCHAR(256), \n\thippodrome VARCHAR(128) NOT NULL, \n\tdiscipline VARCHAR(32) NOT NULL, \n\tdistance FLOAT, \n\tallocation FLOAT, \n\tnb_partants INTEGER, \n\tcorde VARCHAR(32), \n\tterrain VARCHAR(64), \n\tniveau_estime VARCHAR(64), \n\tfinalisee BOOLEAN NOT NULL, \n\tsource VARCHAR(16) NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_course_pmu_ref UNIQUE (date, numero_reunion, numero_course)\n)"
+ ],
+ [
+  "table",
+  "participations",
+  "participations",
+  "CREATE TABLE participations (\n\tid INTEGER NOT NULL, \n\tcourse_id INTEGER NOT NULL, \n\tcheval_id INTEGER NOT NULL, \n\tnum_pmu INTEGER, \n\tage_a_la_course INTEGER, \n\tpoids FLOAT, \n\tcote_reference FLOAT, \n\tcote_direct FLOAT, \n\tcote_reference_le DATETIME, \n\tcote_direct_le DATETIME, \n\trang_arrivee INTEGER, \n\tincident VARCHAR(16), \n\tinedit BOOLEAN NOT NULL, \n\tdriver VARCHAR(128), \n\tentraineur VARCHAR(128), \n\tdonnees_brutes TEXT, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(cheval_id) REFERENCES chevaux (id), \n\tFOREIGN KEY(course_id) REFERENCES courses (id), \n\tCONSTRAINT uq_participation_course_cheval UNIQUE (course_id, cheval_id)\n)"
+ ],
+ [
+  "table",
+  "performances_historiques",
+  "performances_historiques",
+  "CREATE TABLE performances_historiques (\n\tid INTEGER NOT NULL, \n\tcheval_id INTEGER NOT NULL, \n\tparticipation_id INTEGER, \n\tdate_course DATE, \n\thippodrome VARCHAR(128), \n\tdiscipline VARCHAR(32), \n\tallocation FLOAT, \n\tdistance FLOAT, \n\tnb_participants INTEGER, \n\trang INTEGER, \n\trang_impute BOOLEAN DEFAULT '0' NOT NULL, \n\tterrain VARCHAR(64), \n\tincident VARCHAR(16), \n\tsource VARCHAR(16) NOT NULL, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(cheval_id) REFERENCES chevaux (id), \n\tFOREIGN KEY(participation_id) REFERENCES participations (id), \n\tCONSTRAINT uq_perf_hist_cheval_date_hippo UNIQUE (cheval_id, date_course, hippodrome)\n)"
+ ],
+ [
+  "table",
+  "prediction_chevaux",
+  "prediction_chevaux",
+  "CREATE TABLE prediction_chevaux (\n\tid INTEGER NOT NULL, \n\trun_id INTEGER NOT NULL, \n\tnum_pmu INTEGER NOT NULL, \n\tprobabilite FLOAT NOT NULL, \n\tcote FLOAT, \n\ttop2 FLOAT, \n\ttop3 FLOAT, \n\ttop4 FLOAT, \n\tvalue FLOAT, \n\tmise FLOAT, \n\tprobabilite_fondamentale FLOAT, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(run_id) REFERENCES prediction_runs (id)\n)"
+ ],
+ [
+  "table",
+  "prediction_runs",
+  "prediction_runs",
+  "CREATE TABLE prediction_runs (\n\tid INTEGER NOT NULL, \n\tcourse_id INTEGER NOT NULL, \n\tcree_le DATETIME NOT NULL, \n\tvariante VARCHAR(16) NOT NULL, \n\tdegradee BOOLEAN NOT NULL, \n\tmanques TEXT NOT NULL, \n\tinstallation_id VARCHAR(64), \n\tdonnees_modifiees BOOLEAN, \n\treglages_par_defaut BOOLEAN, \n\tterrain_modifie BOOLEAN, \n\tparametres TEXT, \n\tcombinaisons TEXT, \n\thorizon VARCHAR(8), \n\tmodele_version VARCHAR(64) DEFAULT 'inconnue' NOT NULL, \n\tdonnees_le DATETIME, \n\ten_evaluation BOOLEAN DEFAULT '1' NOT NULL, \n\tstatut VARCHAR(16) DEFAULT 'publie' NOT NULL, \n\traison_indisponible TEXT, \n\tPRIMARY KEY (id), \n\tCONSTRAINT ck_prediction_runs_statut CHECK (statut IN ('publie', 'indisponible')), \n\tFOREIGN KEY(course_id) REFERENCES courses (id)\n)"
+ ]
+]

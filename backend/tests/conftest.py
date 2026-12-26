@@ -1,23 +1,49 @@
-"""Bases de test migrées par Alembic (story 7.1).
+"""Bases de test migrées par Alembic (stories 7.1 et 7.2-A).
 
 `Repository` ne crée plus le schéma : chaque test part d'une copie d'un
 gabarit migré à `head` une seule fois par session (`upgrade head` est plus
-lent qu'une copie de fichier). Importable depuis les modules de test :
-`from conftest import repository_migre`."""
+lent qu'une copie). Importable depuis les modules de test :
+`from conftest import repository_migre`.
+
+Sans `TEST_POSTGRES_URL` : gabarit SQLite `head.db`, copié en fichier.
+Avec `TEST_POSTGRES_URL` (ex. `postgresql+psycopg://postgres:test@localhost:55432/postgres`,
+voir docs/postgresql-dev.md) : les mêmes aides rendent une base PostgreSQL,
+créée par `CREATE DATABASE … TEMPLATE` depuis un gabarit migré à `head` ;
+le chemin reçu est alors ignoré. Les bases créées pendant un test sont
+supprimées à sa fin, les autres en fin de session."""
 
 import atexit
+import itertools
+import logging
 import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Union
+from typing import List, Optional, Union
 
+import pytest
 from alembic import command
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine, make_url
 
 from app.data.migration import config_alembic
 from app.data.repository import Repository
 
-_gabarit = None
+URL_POSTGRES_TEST: Optional[str] = os.environ.get("TEST_POSTGRES_URL") or None
+RAISON_SANS_POSTGRES = "PostgreSQL non configuré : définir TEST_POSTGRES_URL (docs/postgresql-dev.md)"
+PREFIXE_COMMUN = "test72a_"
+PREFIXE_BASES = f"{PREFIXE_COMMUN}{os.getpid()}_"
+logger = logging.getLogger("tests.conftest")
+
+_gabarit = None  # SQLite : chemin de head.db
+_gabarit_pg: Optional[str] = None  # PostgreSQL : nom de la base gabarit
+_admin: Optional[Engine] = None
+_compteur = itertools.count()
+_bases_postgres: List[str] = []
+
+
+def postgres_actif() -> bool:
+    return URL_POSTGRES_TEST is not None
 
 
 def _chemin_gabarit() -> Path:
@@ -31,11 +57,121 @@ def _chemin_gabarit() -> Path:
     return _gabarit
 
 
+# -- PostgreSQL
+
+def _moteur_admin() -> Engine:
+    """Connexion à la base de TEST_POSTGRES_URL, pour CREATE/DROP DATABASE."""
+    global _admin
+    if _admin is None:
+        _admin = create_engine(URL_POSTGRES_TEST, isolation_level="AUTOCOMMIT")
+        atexit.register(_supprimer_toutes_bases)
+    return _admin
+
+
+def url_base_postgres(nom: str) -> str:
+    return make_url(URL_POSTGRES_TEST).set(database=nom).render_as_string(hide_password=False)
+
+
+def supprimer_base_postgres(nom: str) -> None:
+    with _moteur_admin().connect() as connexion:
+        connexion.execute(text(f'DROP DATABASE IF EXISTS "{nom}" WITH (FORCE)'))
+
+
+def _supprimer_sans_echouer(nom: str) -> None:
+    try:
+        supprimer_base_postgres(nom)
+    except Exception:
+        logger.warning("Base de test PostgreSQL %s non supprimée", nom, exc_info=True)
+
+
+def _supprimer_toutes_bases() -> None:
+    for nom in reversed(_bases_postgres):
+        _supprimer_sans_echouer(nom)
+    _bases_postgres.clear()
+    if _gabarit_pg is not None:
+        _supprimer_sans_echouer(_gabarit_pg)
+    if _admin is not None:
+        _admin.dispose()
+
+
+def _balayer_bases_restantes() -> None:
+    """Bases test72a_* laissées par une session précédente (interrompue).
+    Sans FORCE : une base encore ouverte par une autre session en cours est
+    laissée, avec un avertissement."""
+    with _moteur_admin().connect() as connexion:
+        noms = [r[0] for r in connexion.execute(
+            text("SELECT datname FROM pg_database WHERE datname LIKE :p"), {"p": PREFIXE_COMMUN.replace("_", "\\_") + "%"},
+        ) if not r[0].startswith(PREFIXE_BASES)]
+    for nom in noms:
+        try:
+            with _moteur_admin().connect() as connexion:
+                connexion.execute(text(f'DROP DATABASE IF EXISTS "{nom}"'))
+            logger.info("Base de test restante supprimée : %s", nom)
+        except Exception:
+            logger.warning("Base de test restante %s non supprimée (encore utilisée ?)", nom, exc_info=True)
+
+
+def _gabarit_postgres() -> str:
+    global _gabarit_pg
+    if _gabarit_pg is None:
+        _balayer_bases_restantes()
+        nom = f"{PREFIXE_BASES}gabarit"
+        supprimer_base_postgres(nom)
+        with _moteur_admin().connect() as connexion:
+            connexion.execute(text(f'CREATE DATABASE "{nom}"'))
+        try:
+            command.upgrade(config_alembic(url_base_postgres(nom)), "head")
+        except BaseException:
+            _supprimer_sans_echouer(nom)
+            raise
+        _gabarit_pg = nom
+    return _gabarit_pg
+
+
+def creer_base_postgres() -> str:
+    """Nouvelle base PostgreSQL vide à head ; renvoie son URL."""
+    gabarit = _gabarit_postgres()
+    nom = f"{PREFIXE_BASES}{next(_compteur)}"
+    with _moteur_admin().connect() as connexion:
+        connexion.execute(text(f'CREATE DATABASE "{nom}" TEMPLATE "{gabarit}"'))
+    _bases_postgres.append(nom)
+    return url_base_postgres(nom)
+
+
+@pytest.fixture(autouse=True)
+def _bases_postgres_du_test():
+    """Supprime à la fin du test les bases PostgreSQL qu'il a créées (sinon les
+    connexions gardées par les pools épuiseraient max_connections)."""
+    if not postgres_actif():
+        yield
+        return
+    avant = len(_bases_postgres)
+    yield
+    for nom in _bases_postgres[avant:]:
+        supprimer_base_postgres(nom)
+    del _bases_postgres[avant:]
+
+
+# -- aides communes aux deux dialectes
+
 def creer_base_migree(chemin: Union[str, os.PathLike]) -> str:
-    """Écrit à `chemin` une base vide à la révision head ; renvoie son URL."""
-    shutil.copyfile(_chemin_gabarit(), chemin)
-    return f"sqlite:///{chemin}"
+    """Base vide à la révision head ; renvoie son URL. SQLite : écrite à
+    `chemin`. PostgreSQL (TEST_POSTGRES_URL) : nouvelle base, `chemin` ignoré."""
+    if postgres_actif():
+        return creer_base_postgres()
+    return creer_base_sqlite_migree(chemin)
 
 
 def repository_migre(chemin: Union[str, os.PathLike]) -> Repository:
     return Repository(database_url=creer_base_migree(chemin))
+
+
+def creer_base_sqlite_migree(chemin: Union[str, os.PathLike]) -> str:
+    """Toujours SQLite, même avec TEST_POSTGRES_URL : pour les tests propres
+    au fichier SQLite (sauvegardes, ancienne mise au format)."""
+    shutil.copyfile(_chemin_gabarit(), chemin)
+    return f"sqlite:///{chemin}"
+
+
+def repository_sqlite_migre(chemin: Union[str, os.PathLike]) -> Repository:
+    return Repository(database_url=creer_base_sqlite_migree(chemin))

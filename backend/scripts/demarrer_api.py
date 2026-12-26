@@ -29,11 +29,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from alembic import command  # noqa: E402
 
 from app.data import migration  # noqa: E402
+from app.data.base_donnees import est_sqlite  # noqa: E402
 from app.data.models import Base  # noqa: E402
 from app.data.repository import DEFAULT_DATABASE_URL, Repository  # noqa: E402
 
 logger = logging.getLogger("demarrer_api")
 
+MESSAGE_ANCIEN_FORMAT_HORS_SQLITE = (
+    "Base d'avant Alembic hors SQLite (tables sans alembic_version) : état inconnu, à examiner à la main"
+)
 COMMANDE_UVICORN = ["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 
@@ -46,6 +50,10 @@ def preparer_base(url: str) -> str:
         logger.info("Base %s : %s (révision du code %s)", repository.engine.url.render_as_string(), etat, head)
         if etat == migration.A_JOUR:
             return etat
+        if etat == migration.ANCIEN_FORMAT and not est_sqlite(repository.engine):
+            # Une base d'avant Alembic n'a jamais existé que sur SQLite :
+            # refusée avant toute sauvegarde ou écriture.
+            raise RuntimeError(MESSAGE_ANCIEN_FORMAT_HORS_SQLITE)
         config = migration.config_alembic(url)
         if etat == migration.VIDE:
             command.upgrade(config, "head")

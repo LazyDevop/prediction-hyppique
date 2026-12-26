@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from conftest import repository_migre
 from app.data.models import Cheval, Course, Participation, PerformanceHistorique
+from app.jobs import purge_open_pmu
 from app.jobs.purge_open_pmu import purger
 
 
@@ -84,3 +85,41 @@ def test_seconde_execution_sans_effet(base):
     bilan = purger(base, executer=True)
 
     assert (bilan.lignes, bilan.chevaux_orphelins) == (0, 0)
+
+
+def test_orphelins_supprimes_lot_par_lot(repo, monkeypatch):
+    monkeypatch.setattr(purge_open_pmu, "TAILLE_LOT", 1)
+    for nom in ("UN", "DEUX", "TROIS"):
+        _backfill(repo, nom, date(2020, 1, 5))
+
+    bilan = purger(repo, executer=True)
+
+    assert (bilan.lignes, bilan.chevaux_orphelins) == (3, 3)
+    with Session(repo.engine) as session:
+        assert session.scalars(select(Cheval)).all() == []
+        assert session.scalars(select(PerformanceHistorique)).all() == []
+
+
+def test_cheval_qui_reprend_des_donnees_apres_le_reperage_garde(repo, monkeypatch):
+    """Une ligne écrite entre le repérage et le DELETE garde le cheval."""
+    _backfill(repo, "SEUL", date(2020, 1, 5))
+    with Session(repo.engine) as session:
+        cheval_id = session.scalar(select(Cheval.id))
+    scalars = Session.scalars
+
+    def scalars_puis_ecriture(self, *args, **kwargs):
+        resultat = list(scalars(self, *args, **kwargs))
+        # Après le repérage, une ligne pmu arrive pour ce cheval.
+        with Session(repo.engine) as autre:
+            autre.add(PerformanceHistorique(cheval_id=cheval_id, date_course=date(2021, 3, 1),
+                                            hippodrome="CAEN", source="pmu"))
+            autre.commit()
+        return iter(resultat)
+
+    monkeypatch.setattr(Session, "scalars", scalars_puis_ecriture)
+    purger(repo, executer=True)
+    monkeypatch.undo()
+
+    with Session(repo.engine) as session:
+        assert [c.id for c in session.scalars(select(Cheval))] == [cheval_id]
+        assert [p.source for p in session.scalars(select(PerformanceHistorique))] == ["pmu"]

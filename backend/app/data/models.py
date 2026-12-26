@@ -2,18 +2,31 @@ from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy import (
-    text, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    text, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, MetaData, String, Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
+# Toutes les tables de courses vivent dans le schéma PostgreSQL `courses`
+# (story 7.2-A) ; sur SQLite, la carte de traduction de
+# app/data/base_donnees.py les ramène dans l'espace de noms unique.
+SCHEMA = "courses"
+
+
 class Base(DeclarativeBase):
-    pass
+    # Index implicites (`index=True`) nommés sans le schéma, comme avant :
+    # la convention par défaut (`ix_%(column_0_label)s`) y mettrait
+    # « courses_ » (ix_courses_prediction_runs_course_id).
+    metadata = MetaData(naming_convention={"ix": "ix_%(table_name)s_%(column_0_name)s"})
 
 
 class Course(Base):
     __tablename__ = "courses"
-    __table_args__ = (UniqueConstraint("date", "numero_reunion", "numero_course", name="uq_course_pmu_ref"),)
+    __table_args__ = (
+        UniqueConstraint("date", "numero_reunion", "numero_course", name="uq_course_pmu_ref"),
+        {"schema": SCHEMA},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -36,6 +49,7 @@ class Course(Base):
 
 class Cheval(Base):
     __tablename__ = "chevaux"
+    __table_args__ = {"schema": SCHEMA}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     nom_normalise: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
@@ -50,11 +64,14 @@ class Cheval(Base):
 
 class Participation(Base):
     __tablename__ = "participations"
-    __table_args__ = (UniqueConstraint("course_id", "cheval_id", name="uq_participation_course_cheval"),)
+    __table_args__ = (
+        UniqueConstraint("course_id", "cheval_id", name="uq_participation_course_cheval"),
+        {"schema": SCHEMA},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
-    cheval_id: Mapped[int] = mapped_column(ForeignKey("chevaux.id"), nullable=False)
+    course_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.courses.id"), nullable=False)
+    cheval_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.chevaux.id"), nullable=False)
     num_pmu: Mapped[Optional[int]] = mapped_column(Integer)
     age_a_la_course: Mapped[Optional[int]] = mapped_column(Integer)
     poids: Mapped[Optional[float]] = mapped_column(Float)
@@ -88,11 +105,12 @@ class PerformanceHistorique(Base):
     __tablename__ = "performances_historiques"
     __table_args__ = (
         UniqueConstraint("cheval_id", "date_course", "hippodrome", name="uq_perf_hist_cheval_date_hippo"),
+        {"schema": SCHEMA},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    cheval_id: Mapped[int] = mapped_column(ForeignKey("chevaux.id"), nullable=False)
-    participation_id: Mapped[Optional[int]] = mapped_column(ForeignKey("participations.id"))
+    cheval_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.chevaux.id"), nullable=False)
+    participation_id: Mapped[Optional[int]] = mapped_column(ForeignKey(f"{SCHEMA}.participations.id"))
     date_course: Mapped[Optional[date]] = mapped_column(Date)
     hippodrome: Mapped[Optional[str]] = mapped_column(String(128))
     discipline: Mapped[Optional[str]] = mapped_column(String(32))
@@ -122,10 +140,11 @@ class PredictionRun(Base):
         Index("uq_prediction_runs_ml_version", "course_id", "horizon", "modele_version", unique=True,
               sqlite_where=text("variante = 'ml'"), postgresql_where=text("variante = 'ml'")),
         CheckConstraint("statut IN ('publie', 'indisponible')", name="ck_prediction_runs_statut"),
+        {"schema": SCHEMA},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False, index=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.courses.id"), nullable=False, index=True)
     cree_le: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     variante: Mapped[str] = mapped_column(String(16), nullable=False)
     degradee: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -165,9 +184,10 @@ class PredictionRun(Base):
 
 class PredictionCheval(Base):
     __tablename__ = "prediction_chevaux"
+    __table_args__ = {"schema": SCHEMA}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey("prediction_runs.id"), nullable=False, index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.prediction_runs.id"), nullable=False, index=True)
     num_pmu: Mapped[int] = mapped_column(Integer, nullable=False)
     probabilite: Mapped[float] = mapped_column(Float, nullable=False)
     # Cote connue au moment du pronostic, pour comparer au favori du marché
@@ -192,11 +212,12 @@ class CoteInstantanee(Base):
     __tablename__ = "cotes_instantanees"
     __table_args__ = (
         Index("uq_cotes_inst_participation_cible", "participation_id", "cible_minutes", unique=True),
+        {"schema": SCHEMA},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False, index=True)
-    participation_id: Mapped[int] = mapped_column(ForeignKey("participations.id"), nullable=False)
+    course_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.courses.id"), nullable=False, index=True)
+    participation_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.participations.id"), nullable=False)
     num_pmu: Mapped[Optional[int]] = mapped_column(Integer)
     cible_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     # Instant du relevé, en UTC naïf.

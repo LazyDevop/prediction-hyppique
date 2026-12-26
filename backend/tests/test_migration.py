@@ -5,7 +5,9 @@ cas). Chaque test travaille sur sa propre base SQLite temporaire."""
 
 import ast
 import importlib.util
+import json
 import os
+import sqlite3
 import shutil
 import sys
 import time
@@ -19,12 +21,17 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, text
 
 import conftest
-from conftest import creer_base_migree, repository_migre
+# Toujours SQLite ici (fichiers, sauvegardes .bak) : la contrepartie
+# PostgreSQL est dans test_postgresql_droits.py.
+from conftest import creer_base_sqlite_migree as creer_base_migree, repository_sqlite_migre as repository_migre
 from app.data import migration
+from app.data.base_donnees import metadonnees_cibles, moteur_migration, options_autogenerate
 from app.data.models import Base
 from app.data.repository import Repository
 
 BACKEND = Path(__file__).resolve().parents[1]
+# Head du code, lu avant qu'une révision de test (revision_suivante) ne s'y ajoute.
+HEAD_DU_CODE = migration.revision_head()
 
 
 def _charger_demarrer_api():
@@ -129,6 +136,22 @@ def test_repository_ne_cree_pas_le_schema(tmp_path):
     repository.engine.dispose()
 
 
+def test_creer_schema_reserve_a_sqlite():
+    # creer_moteur ne se connecte pas : aucun serveur PostgreSQL requis.
+    with pytest.raises(ValueError, match="réservé à SQLite"):
+        Repository("postgresql+psycopg://u@localhost:1/base", creer_schema=True)
+
+
+def test_insert_dialecte_refuse_un_autre_dialecte():
+    from types import SimpleNamespace
+
+    from app.data.base_donnees import insert_dialecte
+    from app.data.models import Course
+
+    with pytest.raises(NotImplementedError, match="mysql"):
+        insert_dialecte(SimpleNamespace(dialect=SimpleNamespace(name="mysql")), Course)
+
+
 def test_repository_d_une_base_migree_est_a_jour(tmp_path):
     repository = repository_migre(tmp_path / "migree.db")
     assert repository.revision_a_jour()
@@ -191,7 +214,7 @@ REVISION_TEST = '''
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0002_test"
+revision = "9999_test"
 down_revision = "{precedente}"
 branch_labels = None
 depends_on = None
@@ -208,20 +231,21 @@ def downgrade():
 
 @pytest.fixture
 def revision_suivante(monkeypatch, tmp_path):
-    """Copie d'alembic/ avec une révision 0002_test après la baseline ;
+    """Copie d'alembic/ avec une révision 9999_test après le head du code ;
     `corps` est le corps de son upgrade()."""
     conftest._chemin_gabarit()  # gabarit des autres tests construit au vrai head, avant le changement
+    precedente = migration.revision_head()
 
     def installer(corps: str) -> str:
         dossier = tmp_path / "alembic_copie"
         dossier.mkdir()
         shutil.copy(BACKEND / "alembic.ini", dossier / "alembic.ini")
         shutil.copytree(BACKEND / "alembic", dossier / "alembic", ignore=shutil.ignore_patterns("__pycache__"))
-        (dossier / "alembic" / "versions" / "0002_test.py").write_text(
-            REVISION_TEST.format(precedente=migration.REVISION_BASELINE, corps=corps), encoding="utf-8")
+        (dossier / "alembic" / "versions" / "9999_test.py").write_text(
+            REVISION_TEST.format(precedente=precedente, corps=corps), encoding="utf-8")
         monkeypatch.setattr(migration, "CHEMIN_ALEMBIC_INI", dossier / "alembic.ini")
         migration._script.cache_clear()
-        return "0002_test"
+        return "9999_test"
 
     yield installer
     migration._script.cache_clear()
@@ -240,7 +264,7 @@ def test_base_en_retard_sauvegardee_puis_migree(monkeypatch, tmp_path, revision_
 
     assert _revision(chemin) == head
     assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
-    assert _revision(tmp_path / f"hippique.db.avant-{head}.bak") == migration.REVISION_BASELINE
+    assert _revision(tmp_path / f"hippique.db.avant-{head}.bak") == HEAD_DU_CODE
     apres = _compter(chemin)
     assert apres.pop("table_test") == 0
     assert apres == avant
@@ -257,7 +281,7 @@ def test_migration_en_echec_sans_uvicorn_sauvegarde_gardee(monkeypatch, tmp_path
     assert any(r.levelname == "ERROR" and "Migration de la base en échec" in r.getMessage() for r in caplog.records)
     assert "panne de migration" in caplog.text
     assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
-    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _revision(chemin) == HEAD_DU_CODE
 
 
 def test_migration_qui_perd_des_lignes_refusee(monkeypatch, tmp_path, caplog, revision_suivante):
@@ -275,13 +299,13 @@ def test_migration_qui_perd_des_lignes_refusee(monkeypatch, tmp_path, caplog, re
     assert "Lignes perdues" in caplog.text
     # Base restaurée depuis la sauvegarde : les services la voient pas à jour
     # et n'écrivent rien, l'api ne démarre pas au redémarrage suivant.
-    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _revision(chemin) == HEAD_DU_CODE
     assert _compter(chemin) == avant
     assert _bak(chemin) == [f"hippique.db.avant-{head}.bak"]
     assert any(r.levelname == "WARNING" and "restaurée" in r.getMessage() for r in caplog.records)
 
     assert _demarrer(monkeypatch, chemin) == (1, 0)
-    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _revision(chemin) == HEAD_DU_CODE
     assert _compter(chemin) == avant
 
 
@@ -298,7 +322,7 @@ def test_base_pas_a_head_apres_migration_restauree(monkeypatch, tmp_path, caplog
     assert _demarrer(monkeypatch, chemin) == (1, 0)
 
     assert "après la migration" in caplog.text
-    assert _revision(chemin) == migration.REVISION_BASELINE
+    assert _revision(chemin) == HEAD_DU_CODE
     assert _compter(chemin) == avant
 
 
@@ -380,7 +404,12 @@ def test_temporaire_laisse_par_une_sauvegarde_tuee_remplace(tmp_path):
 
 def test_sauvegarde_refusee_hors_sqlite():
     with pytest.raises(RuntimeError):
-        migration.sauvegarder("postgresql://u@h/base", "r1")
+        migration.sauvegarder("mysql://u@h/base", "r1")
+
+
+def test_sauvegarde_sur_postgresql_refusee_en_nommant_7_2_b():
+    with pytest.raises(RuntimeError, match="7.2-B"):
+        migration.sauvegarder("postgresql+psycopg://u@h/base", "r1")
 
 
 def test_sauvegarde_refusee_sans_place_libre(monkeypatch, tmp_path):
@@ -540,8 +569,8 @@ def test_attente_jusqu_a_la_migration(base_pas_a_jour, caplog):
 
     def attendre(delai):
         attentes.append(delai)
-        # L'api a démarré entre-temps : estampille puis head.
-        command.stamp(migration.config_alembic(url), migration.REVISION_BASELINE)
+        # L'api a migré la base entre-temps : estampillée à head.
+        command.stamp(migration.config_alembic(url), "head")
 
     migration.attendre_base_a_jour(base_pas_a_jour, attendre=attendre, delai=5)
 
@@ -698,14 +727,79 @@ def test_job_ponctuel_sort_en_erreur_sans_rien_ecrire(nom, preparer, base_pas_a_
 
 # -- Schéma : modèles, migrations et ancienne mise au format concordent -------
 
+def _differences_autogenerate(url: str):
+    engine = moteur_migration(url)
+    try:
+        with engine.connect() as connexion:
+            contexte = MigrationContext.configure(connexion, opts=options_autogenerate(engine))
+            return compare_metadata(contexte, metadonnees_cibles(Base.metadata, engine))
+    finally:
+        engine.dispose()
+
+
 def test_modeles_et_migrations_concordent(tmp_path):
-    """Un changement de models.py sans révision Alembic fait échouer ce test."""
-    engine = create_engine(_url(tmp_path / "head.db"))
+    """Un changement de models.py sans révision Alembic fait échouer ce test
+    (SQLite, toujours)."""
     command.upgrade(migration.config_alembic(_url(tmp_path / "head.db")), "head")
-    with engine.connect() as connexion:
-        differences = compare_metadata(MigrationContext.configure(connexion), Base.metadata)
+    assert _differences_autogenerate(_url(tmp_path / "head.db")) == []
+
+
+@pytest.mark.skipif(not conftest.postgres_actif(), reason=conftest.RAISON_SANS_POSTGRES)
+def test_modeles_et_migrations_concordent_sur_postgresql(tmp_path):
+    """Même garde sur PostgreSQL : schéma `courses`, include_schemas."""
+    url = conftest.creer_base_postgres()
+    assert _differences_autogenerate(url) == []
+    # La comparaison porte bien sur les tables du schéma `courses`.
+    engine = moteur_migration(url)
+    with engine.begin() as connexion:
+        connexion.execute(text("ALTER TABLE courses.courses DROP COLUMN libelle"))
     engine.dispose()
-    assert differences == []
+    assert [d[0] for d in _differences_autogenerate(url)] == ["add_column"]
+
+
+# -- SQLite : la story 7.2-A ne change rien au schéma -------------------------
+
+SNAPSHOT_SQLITE_MASTER = BACKEND / "tests" / "fixtures" / "sqlite_master_baseline.json"
+
+
+def _sqlite_master(chemin: Path):
+    connexion = sqlite3.connect(str(chemin))
+    try:
+        return [list(ligne) for ligne in connexion.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+        )]
+    finally:
+        connexion.close()
+
+
+def test_sqlite_master_identique_a_la_baseline_d_avant_les_schemas(tmp_path):
+    """`upgrade head` sur SQLite produit, octet pour octet, le sqlite_master
+    de la baseline d'avant la story 7.2-A (instantané pris au commit
+    766731054919)."""
+    chemin = tmp_path / "head.db"
+    command.upgrade(migration.config_alembic(_url(chemin)), "head")
+
+    attendu = json.loads(SNAPSHOT_SQLITE_MASTER.read_text(encoding="utf-8"))
+    assert _sqlite_master(chemin) == attendu
+
+
+def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_path):
+    """Base de production (estampillée à la baseline, avec des lignes) :
+    0002 et 0003 ne font rien sur SQLite."""
+    chemin = tmp_path / "production.db"
+    config = migration.config_alembic(_url(chemin))
+    command.upgrade(config, migration.REVISION_BASELINE)
+    engine = create_engine(_url(chemin))
+    _peupler(engine)
+    engine.dispose()
+    schema_avant, lignes_avant = _sqlite_master(chemin), _compter(chemin)
+
+    command.upgrade(config, "head")
+
+    assert _revision(chemin) == migration.revision_head() != migration.REVISION_BASELINE
+    assert _sqlite_master(chemin) == schema_avant
+    assert _compter(chemin) == lignes_avant
+    assert sum(lignes_avant.values()) > 0
 
 
 def _where(index) -> str:
