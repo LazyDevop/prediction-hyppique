@@ -402,6 +402,7 @@
 - source_spec: none
   summary: Story 7.2-B2 — `postgres` service in docker-compose with one DATABASE_URL per service (LOGIN users from 7.2-B1), daily `pg_dump` encrypted with `age` (public key on the host, copies outside the container, documented test restore), and the pre-migration backup in `demarrer_api.py` on PostgreSQL (refused today).
   evidence: Split from 7.2-B on 2026-12-26 (owner decision): independently shippable after 7.2-B1, which provides the users and the startup guard.
+  resolved: Split again on 2026-12-27. The encrypted backup half is done in 7.2-B2a (spec-7-2b2a-sauvegarde-chiffree.md): `sauvegarde_user` (`pg_read_all_data`, BYPASSRLS, `DATABASE_URL_SAUVEGARDE`), `backend/Dockerfile.sauvegarde`, `app/jobs/sauvegarder_postgresql.py` (snapshot, `pg_dump | age`, manifest, rclone copy checked by SHA-256, 7/4/6 retention), `app/jobs/restaurer_postgresql.py` (verified restore off the VPS, RTO report), procedure in `docs/sauvegarde-postgresql.md`. The compose service, per-service URLs, scheduling and the pre-migration backup on PostgreSQL remain in 7.2-B2b (entry below).
 
 - source_spec: none
   summary: Story 7.2-B3 — one-off job `migrer_vers_postgresql`: copy the SQLite data into PostgreSQL at head, identical row counts per table, sequences reset, SQLite kept read-only until the owner validates.
@@ -448,6 +449,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
   summary: The `<table>.structure` check does not compare column types, lengths or nullability, nor RLS, FORCE RLS, policies or the seal trigger: a target at the head revision but altered by hand passes (seen with the hand-widened run). The 7.2-B2a restore checks should cover this, and the copy tool may reuse them.
   evidence: Review of 7.2-B3 (2026-12-27); `controles_structure` checks indexes, unique, check and foreign-key constraints and their validation only.
+  resolved: Partly, in 7.2-B2a — the restore tool checks column types, lengths, nullability and defaults against the backup manifest, exact grants of the 7.2-A/B1 matrix (and 0007), RLS and FORCE RLS, the 16 policies, and the seal trigger (with a refused test INSERT). The copy tool itself still runs only its own checks; it may call `restaurer_postgresql.controles_droits`, `controles_rls` and `controles_scellement`.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
   summary: Writer exclusion (service users and other `migration_user` sessions) is checked only at startup. 7.2-B4 must guarantee that no service connects during the copy (REVOKE CONNECT, or services stopped and not restarted), or the tool must re-check before each batch.
@@ -492,3 +494,36 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
   summary: The correction compares `hippodrome` and `discipline` strictly between `courses` and `performances_historiques`. Part of the 37,599 unverifiable rows may be label variants (accents, case, sponsor names, discipline spelled differently) rather than missing races. Measure the variants before deciding to re-date or refetch them.
   evidence: Classification rule in `corriger_dates_historique._requete` (equality joins on `hippodrome`, `meme_course` on `discipline`).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: No off-host object-storage provider is chosen yet ("Ask First"). Until it is, the backup job has nowhere to copy to in production; choose it (bucket-scoped key, object lock or versioning if offered) before 7.2-B2b schedules the job.
+  evidence: The representative proof used a disposable local S3 endpoint (2026-12-27).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: The spec named MinIO for the local S3 proof, but the official MinIO images could not be pulled (Docker Hub `minio/minio` gone, `quay.io/minio/minio` requires login); the proof and the image tests used `rclone serve s3` (same pinned rclone, S3 protocol) as the isolated endpoint. Re-run the proof against the chosen provider before 7.2-B4.
+  evidence: Implementation of 7.2-B2a (2026-12-27).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: The `age` v1.4.0 archive is pinned by a SHA-256 computed on first download (trust on first use); the release also ships a Sigsum `.proof` that is not verified. rclone's archive is checked against its published SHA256SUMS. Verify the age proof, or build age from source, before production.
+  evidence: `backend/Dockerfile.sauvegarde` (ARG AGE_SHA256).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: The monthly off-host restore is a manual procedure (docs/sauvegarde-postgresql.md); nothing reminds the owner or records the result. Add a reminder and a log of restore reports (date, backup, RTO, checks).
+  evidence: Design Notes of the spec: only a restore proves a backup.
+
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: Backup authenticity. The manifest SHA-256 only detects accidental corruption; anyone with write access to the bucket can replace a dump and its manifest together. Sign the manifest (and so the dump digest) with an offline key, and verify the signature in the restore tool.
+  evidence: Review loop 1 of 7.2-B2a (2026-12-27); documented in docs/sauvegarde-postgresql.md (Risques et limites).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: No freshness monitoring or alert. A failing backup job (exit code 1) is visible only in its logs. With the 7.2-B2b scheduling, alert on a non-zero exit and on a missing backup (newest complete local and remote backup older than ~26 h).
+  evidence: Review loop 1 of 7.2-B2a (2026-12-27).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: The backup image is amd64 only. An arm64 build needs the age arm64 archive pinned by a verifiable checksum (not verifiable today: TOFU, see the age entry above) and the rclone arm64 sum.
+  evidence: `backend/Dockerfile.sauvegarde` (linux-amd64 archives); review loop 1 of 7.2-B2a.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
+  summary: A failed restore (after `pg_restore` started) leaves the NOLOGIN roles and a partial database in the disposable instance; the documented fix is to throw the instance away. Add a `--nettoyer` option that drops the partial database and the roles it created.
+  evidence: `restaurer_postgresql.restaurer` (message "base partiellement créée"); review loop 1 of 7.2-B2a.

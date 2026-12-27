@@ -212,6 +212,9 @@ MOTIF_JOUR_MACHINE = re.compile(
 JOURS_MACHINE_ACCEPTES = {
     # Compteur de quota quotidien de l'API vision (jour UTC), pas un jour de course.
     "app/data/vision_client.py": 1,
+    # Rétention des sauvegardes PostgreSQL (story 7.2-B2a) : jour UTC de
+    # l'horodatage du fichier, pas un jour de course.
+    "app/jobs/sauvegarder_postgresql.py": 2,
 }
 
 

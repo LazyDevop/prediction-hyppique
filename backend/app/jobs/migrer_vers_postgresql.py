@@ -663,39 +663,78 @@ def _probabilites(connexion: Connection) -> Dict[str, float]:
     return {v: round(math.fsum(p), 6) for v, p in sorted(valeurs.items())}
 
 
-def agregats(cs: Connection, cible: Connection) -> List[Controle]:
+def mesures_agregats() -> Dict[str, Callable[[Connection], object]]:
+    """Agrégats métier, par nom de contrôle : chacun se calcule sur une seule
+    base. Partagés avec la sauvegarde (7.2-B2a), qui garde leur empreinte
+    dans le manifeste, et la restauration, qui la recalcule."""
     courses, participations = TABLES["courses"], TABLES["participations"]
     performances, cotes = TABLES["performances_historiques"], TABLES["cotes_instantanees"]
     runs, chevaux = TABLES[RUNS], TABLES[CHEVAUX]
+    return {
+        "agregat.courses_par_date": lambda c: _groupes(c, courses.c.date, table=courses),
+        "agregat.participations_rang_et_cote_direct": lambda c: tuple(c.execute(select(
+            func.sum(participations.c.rang_arrivee), func.count(participations.c.cote_direct))).one()),
+        "agregat.performances_somme_rang": lambda c: c.execute(select(func.sum(performances.c.rang))).scalar(),
+        "agregat.runs_par_variante_statut": lambda c: _groupes(c, runs.c.variante, runs.c.statut, table=runs),
+        "agregat.chevaux_par_run": lambda c: _groupes(c, chevaux.c.run_id, table=chevaux),
+        "agregat.somme_probabilite_par_variante": _probabilites,
+        "agregat.instantanes_par_cible": lambda c: _groupes(c, cotes.c.cible_minutes, table=cotes),
+    }
+
+
+def _canonique(valeur):
+    """Forme JSON stable d'une mesure : dictionnaire en liste triée de
+    paires, tuples en listes, valeurs par `jeton`."""
+    if isinstance(valeur, dict):
+        paires = [[_canonique(k), _canonique(v)] for k, v in valeur.items()]
+        return sorted(paires, key=lambda p: json.dumps(p, sort_keys=True, ensure_ascii=False))
+    if isinstance(valeur, (tuple, list)):
+        return [_canonique(v) for v in valeur]
+    return jeton(valeur)
+
+
+def empreinte_mesure(valeur) -> str:
+    """SHA-256 de la forme canonique d'une mesure d'agrégat."""
+    texte = json.dumps(_canonique(valeur), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(texte.encode("utf-8")).hexdigest()
+
+
+def empreintes_agregats(connexion: Connection) -> Dict[str, str]:
+    """Empreinte de chaque agrégat métier d'une base (dans la transaction en
+    cours de `connexion`)."""
+    return {nom: empreinte_mesure(mesure(connexion)) for nom, mesure in mesures_agregats().items()}
+
+
+def agregats(cs: Connection, cible: Connection) -> List[Controle]:
+    mesures = mesures_agregats()
     resultats = []
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: _groupes(c, courses.c.date, table=courses))
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.courses_par_date"])
     resultats.append(_egal("agregat.courses_par_date", a, b,
                            f"{len(a)} dates" if a == b else _ecarts(a, b)))
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: tuple(c.execute(select(
-        func.sum(participations.c.rang_arrivee), func.count(participations.c.cote_direct))).one()))
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.participations_rang_et_cote_direct"])
     resultats.append(_egal("agregat.participations_rang_et_cote_direct", a, b,
                            f"somme(rang_arrivee) {a[0]}, cote_direct non nulle {a[1]}" if a == b
                            else f"source {a} / cible {b}"))
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: c.execute(select(func.sum(performances.c.rang))).scalar())
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.performances_somme_rang"])
     resultats.append(_egal("agregat.performances_somme_rang", a, b))
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: _groupes(c, runs.c.variante, runs.c.statut, table=runs))
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.runs_par_variante_statut"])
     resultats.append(_egal("agregat.runs_par_variante_statut", a, b,
                            ", ".join(f"{'/'.join(map(str, k))} {n}" for k, n in _trie(a)) if a == b
                            else _ecarts(a, b)))
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: _groupes(c, chevaux.c.run_id, table=chevaux))
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.chevaux_par_run"])
     resultats.append(_egal("agregat.chevaux_par_run", a, b, f"{len(a)} runs" if a == b else _ecarts(a, b)))
 
-    a, b = _des_deux_cotes(cs, cible, _probabilites)
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.somme_probabilite_par_variante"])
     resultats.append(_egal("agregat.somme_probabilite_par_variante", a, b,
                            ", ".join(f"{k} {v:.6f}" for k, v in a.items()) if a == b
                            else f"source {a} / cible {b}"))
 
-    a, b = _des_deux_cotes(cs, cible, lambda c: _groupes(c, cotes.c.cible_minutes, table=cotes))
+    a, b = _des_deux_cotes(cs, cible, mesures["agregat.instantanes_par_cible"])
     resultats.append(_egal("agregat.instantanes_par_cible", a, b,
                            ", ".join(f"{k[0]} min {n}" for k, n in _trie(a)) if a == b else _ecarts(a, b)))
     return resultats

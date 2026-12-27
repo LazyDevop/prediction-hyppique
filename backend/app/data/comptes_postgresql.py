@@ -57,6 +57,23 @@ UTILISATEURS: Dict[str, Tuple[str, str]] = {
 LIMITE_CONNEXIONS = 20
 PREFIXE_VARIABLE_URL = "DATABASE_URL_"
 VARIABLE_URL_MIGRATION = f"{PREFIXE_VARIABLE_URL}MIGRATION"
+
+# Compte de sauvegarde (story 7.2-B2a) : lecture seule de toutes les données
+# (`pg_read_all_data`), BYPASSRLS (sous FORCE RLS, `pg_dump` doit tout voir ou
+# échouer : un dump filtré par les politiques serait incomplet sans le dire),
+# 2 connexions (celle qui exporte l'instantané et celle de `pg_dump`).
+# NOSUPERUSER NOCREATEDB NOCREATEROLE, aucun autre rôle, ne possède rien.
+# BYPASSRLS le fait refuser par `raison_refus` : il ne sert jamais un service.
+CLE_SAUVEGARDE = "SAUVEGARDE"
+UTILISATEUR_SAUVEGARDE = "sauvegarde_user"
+ROLE_LECTURE_TOTALE = "pg_read_all_data"
+LIMITE_CONNEXIONS_SAUVEGARDE = 2
+VARIABLE_URL_SAUVEGARDE = f"{PREFIXE_VARIABLE_URL}{CLE_SAUVEGARDE}"
+# Tous les utilisateurs LOGIN écrits par le provisionnement : ceux des
+# services et de la migration, puis celui de la sauvegarde.
+COMPTES_LOGIN: Dict[str, Tuple[str, str]] = {
+    **UTILISATEURS, CLE_SAUVEGARDE: (UTILISATEUR_SAUVEGARDE, ROLE_LECTURE_TOTALE),
+}
 SCRIPT_PROVISIONNEMENT = "scripts/provisionner_postgresql.py"
 # `GRANT … WITH INHERIT …, SET …` et pg_has_role(…, 'SET') : PostgreSQL 16.
 VERSION_MINIMALE = 160000

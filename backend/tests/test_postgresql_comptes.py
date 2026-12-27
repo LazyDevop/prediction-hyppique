@@ -263,7 +263,7 @@ def test_renouveler_sans_rien_afficher_ni_journaliser(copie_sortie, depot, monke
 
     assert code == 0
     apres = mots_de_passe(copie_sortie)
-    assert set(apres) == set(comptes.UTILISATEURS)
+    assert set(apres) == set(comptes.COMPTES_LOGIN)
     assert all(apres[c] != avant[c] for c in apres)
     sorties = capsys.readouterr()
     traces = sorties.out + sorties.err + caplog.text
@@ -388,6 +388,66 @@ def test_migration_user_sans_set_role_ne_lit_rien(sortie):
             connexion.execute(text("SELECT count(*) FROM courses.prediction_runs"))
     engine.dispose()
     assert erreur.value.orig.sqlstate == REFUS
+
+
+# -- compte de sauvegarde (story 7.2-B2a)
+
+def test_compte_sauvegarde_attributs_et_appartenance(sortie):
+    """NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE, CONNECTION LIMIT 2,
+    membre du seul pg_read_all_data (INHERIT TRUE, SET FALSE)."""
+    with conftest._moteur_admin().connect() as connexion:
+        attributs = connexion.execute(text(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolconnlimit "
+            "FROM pg_roles WHERE rolname = :u"), {"u": comptes.UTILISATEUR_SAUVEGARDE}).one()
+        appartenances = connexion.execute(text(
+            "SELECT g.rolname, m.inherit_option, m.set_option FROM pg_auth_members m "
+            "JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = :u"),
+            {"u": comptes.UTILISATEUR_SAUVEGARDE}).all()
+    assert tuple(attributs) == (True, False, True, False, False, 2)
+    assert comptes.LIMITE_CONNEXIONS_SAUVEGARDE == 2
+    assert [tuple(a) for a in appartenances] == [(comptes.ROLE_LECTURE_TOTALE, True, False)]
+
+
+def test_compte_sauvegarde_ne_possede_rien_et_n_ecrit_rien(sortie, course):
+    engine = _moteur(sortie, comptes.CLE_SAUVEGARDE)
+    reference = creer_moteur(conftest.url_base_postgres(BASE))
+    try:
+        with engine.connect() as connexion, reference.connect() as admin:
+            # Ni objet, ni schéma, ni la base.
+            possede = connexion.execute(comptes._POSSEDE, {
+                "schemas": ["courses", "comptes", "audit", "public"], "u": comptes.UTILISATEUR_SAUVEGARDE}).scalar()
+            assert possede is None
+            assert admin.execute(text("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = :b"),
+                                 {"b": BASE}).scalar() != comptes.UTILISATEUR_SAUVEGARDE
+            # Il lit tout (BYPASSRLS sous FORCE RLS).
+            for table in ("courses", "participations"):
+                requete = text(f"SELECT count(*) FROM courses.{table}")
+                assert connexion.execute(requete).scalar() == admin.execute(requete).scalar() > 0
+        for instruction in (
+                "INSERT INTO courses.chevaux DEFAULT VALUES",
+                "UPDATE courses.courses SET hippodrome = 'X'",
+                "DELETE FROM courses.participations",
+                "INSERT INTO courses.performances_historiques_quarantaine DEFAULT VALUES",
+                "UPDATE courses.performances_historiques_quarantaine SET id = id",
+                "DELETE FROM courses.performances_historiques_quarantaine",
+                "CREATE TABLE courses.essai_b2a (id int)"):
+            with pytest.raises(DBAPIError) as erreur:
+                with engine.begin() as connexion:
+                    connexion.execute(text(instruction))
+            assert erreur.value.orig.sqlstate == REFUS, instruction
+    finally:
+        engine.dispose()
+        reference.dispose()
+
+
+def test_garde_refuse_le_compte_de_sauvegarde(sortie, sans_echappement):
+    """Un service lancé avec sauvegarde_user est refusé (BYPASSRLS)."""
+    engine = _moteur(sortie, comptes.CLE_SAUVEGARDE)
+    try:
+        with pytest.raises(comptes.CompteRefuse, match="sauvegarde_user a l'attribut BYPASSRLS"):
+            comptes.verifier_compte_service(engine)
+    finally:
+        engine.dispose()
 
 
 # -- garde des comptes
