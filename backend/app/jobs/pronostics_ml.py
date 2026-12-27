@@ -47,6 +47,7 @@ from app.data.base_donnees import PARIS, en_utc, maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import RAISON_DONNEES_MANQUANTES, RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
+from app.jobs.battement import battre
 from app.jobs.build_features import lire_courses_du_jour, lire_jours
 from app.jobs.cotes_instantanees import tolerance
 from app.model.features import ConstructeurFeatures, CourseRecord, PartantRecord
@@ -375,6 +376,8 @@ def boucle(
             # Base pas à la révision du code : rien d'écrit, nouvelle passe plus tard.
             attendre(POLL_SECONDS)
             continue
+        # Battement (healthcheck) une fois par passe, jamais pendant l'attente de head.
+        battre()
         try:
             maintenant = horloge()
             jour = jour_programme(maintenant, heure)

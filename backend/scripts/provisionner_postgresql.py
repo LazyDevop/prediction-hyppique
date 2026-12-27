@@ -34,10 +34,26 @@ Ordre, pour ne jamais perdre un mot de passe :
    reste valable, et un écart serveur/fichier (échec en cours de route,
    utilisateur supprimé à la main) est réparé par la relance.
 
+Story 7.2-B2b :
+- `--sortie-services <dossier>` écrit aussi, atomiquement et en mode 0600,
+  un fichier par consommateur (`api.env`, `ingestion.env`, `cotes.env`,
+  `pronostics.env`, `sauvegarde.env`, `migration.env`), chacun avec sa seule
+  clé ou ses seules clés (`FICHIERS_SERVICES`) ; `--sortie` reste la
+  référence. Ils sont écrits après la référence, avant tout changement sur
+  le serveur.
+- Contrôle du dépôt : si un `.git` existe dans un parent du fichier écrit,
+  la règle `git check-ignore` s'applique ; sinon (conteneur du VPS, sans
+  git), l'écriture est refusée sauf `--hors-depot`.
+
 Usage (depuis backend/) :
     POSTGRES_ADMIN_URL=postgresql://postgres:...@127.0.0.1:5432/postgres \\
     python scripts/provisionner_postgresql.py --sortie ../.env.postgresql \\
-        --hote postgres --port 5432 --base hippique [--renouveler]
+        --hote postgres --port 5432 --base hippique [--renouveler] \\
+        [--sortie-services ../secrets/postgresql] [--hors-depot]
+
+Dans le conteneur `provisionnement` du compose PostgreSQL (sans git) :
+    python scripts/provisionner_postgresql.py --sortie /secrets/provisionnement.env \\
+        --sortie-services /secrets --hors-depot --hote postgres --port 5432 --base hippique
 """
 
 import argparse
@@ -75,6 +91,19 @@ _LIGNE = re.compile(r"""^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s
 
 class ProvisionnementRefuse(RuntimeError):
     pass
+
+
+# Fichiers par consommateur (--sortie-services) : nom du fichier -> {variable
+# écrite : clé de COMPTES_LOGIN}. Chaque service ne reçoit que son URL, sous
+# le nom DATABASE_URL qu'il lit ; l'api a en plus l'URL de migration.
+FICHIERS_SERVICES: Dict[str, Dict[str, str]] = {
+    "api.env": {"DATABASE_URL": "API", "DATABASE_URL_MIGRATION": "MIGRATION"},
+    "ingestion.env": {"DATABASE_URL": "INGESTION"},
+    "cotes.env": {"DATABASE_URL": "COTES"},
+    "pronostics.env": {"DATABASE_URL": "PRONOSTICS"},
+    "sauvegarde.env": {"DATABASE_URL_SAUVEGARDE": "SAUVEGARDE"},
+    "migration.env": {"DATABASE_URL_MIGRATION": "MIGRATION"},
+}
 
 
 # -- rôles
@@ -185,10 +214,19 @@ def _preparer_base(connexion, base: str) -> None:
 
 # -- fichier de sortie
 
-def cible_sortie(sortie: Path) -> Path:
+def dans_un_depot(chemin: Path) -> bool:
+    """Vrai si un `.git` (dossier, ou fichier d'un worktree) existe dans un
+    parent de `chemin`."""
+    return any((parent / ".git").exists() for parent in Path(chemin).parents)
+
+
+def cible_sortie(sortie: Path, hors_depot: bool = False) -> Path:
     """Chemin résolu une fois (vérifié puis écrit tel quel) ; refus d'un lien
     symbolique, d'un dossier, d'un dossier parent absent ou d'une cible que
-    git n'ignore pas (elle finirait committée)."""
+    git n'ignore pas (elle finirait committée). Hors de tout dépôt git (pas
+    de `.git` dans un parent du chemin RÉSOLU : un chemin relatif remonte
+    donc jusqu'à la racine du dépôt), refus sauf `hors_depot` (conteneur
+    sans git). Renvoie toujours le chemin résolu."""
     sortie = Path(sortie)
     if sortie.is_symlink():
         raise ProvisionnementRefuse(f"{sortie} est un lien symbolique : donner le chemin du fichier lui-même")
@@ -197,6 +235,13 @@ def cible_sortie(sortie: Path) -> Path:
         raise ProvisionnementRefuse(f"{sortie} est un dossier")
     if not sortie.parent.is_dir():
         raise ProvisionnementRefuse(f"Dossier absent : {sortie.parent}")
+    if not dans_un_depot(sortie):
+        if hors_depot:
+            return sortie
+        raise ProvisionnementRefuse(
+            f"{sortie} est hors de tout dépôt git : rien n'est écrit sans --hors-depot "
+            "(conteneur sans git, dossier de secrets hors du dépôt)"
+        )
     try:
         resultat = subprocess.run(
             ["git", "check-ignore", "-q", "--", str(sortie)], cwd=sortie.parent,
@@ -257,13 +302,14 @@ def url_utilisateur(utilisateur: str, mot_de_passe: str, hote: str, port: int, b
             f"@{_hote_url(hote)}:{port}/{quote(base, safe='')}")
 
 
-def ecrire_sortie(sortie: Path, lignes: Dict[str, str]) -> None:
+def ecrire_sortie(sortie: Path, lignes: Dict[str, str], garder_autres: bool = True) -> None:
     """Réécrit `sortie` (mode 0600) : toute définition existante de nos
     variables (avec ou sans `export`, espaces, guillemets) est retirée, les
-    autres lignes gardées telles quelles. Temporaire puis renommage
+    autres lignes gardées telles quelles (sauf `garder_autres=False` : le
+    fichier ne contient plus que `lignes`). Temporaire puis renommage
     atomique."""
     gardees: List[str] = []
-    if sortie.exists():
+    if garder_autres and sortie.exists():
         gardees = [l for l in sortie.read_text(encoding="utf-8").splitlines()
                    if (_analyser(l) or ("",))[0] not in lignes]
     contenu = "\n".join(gardees + [f"{nom}={valeur}" for nom, valeur in lignes.items()]) + "\n"
@@ -289,11 +335,33 @@ def _conninfo(url_admin: str) -> str:
     return make_url(url_admin).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def cibles_services(dossier: Path, hors_depot: bool = False) -> Dict[str, Path]:
+    """Fichiers de `--sortie-services`, chacun vérifié comme `--sortie`."""
+    dossier = Path(dossier)
+    if not dossier.is_dir():
+        raise ProvisionnementRefuse(f"Dossier absent : {dossier}")
+    return {nom: cible_sortie(dossier / nom, hors_depot) for nom in FICHIERS_SERVICES}
+
+
+def ecrire_services(cibles: Dict[str, Path], urls: Dict[str, str]) -> None:
+    """Un fichier par consommateur, avec ses seules clés (`urls` : clé de
+    COMPTES_LOGIN -> URL)."""
+    for nom, chemin in cibles.items():
+        ecrire_sortie(chemin, {variable: urls[cle] for variable, cle in FICHIERS_SERVICES[nom].items()},
+                      garder_autres=False)
+
+
 def provisionner(url_admin: str, sortie: Path, hote: str, port: int, base: str,
-                 renouveler: bool = False) -> Dict[str, Tuple[str, bool]]:
+                 renouveler: bool = False, sortie_services: Optional[Path] = None,
+                 hors_depot: bool = False) -> Dict[str, Tuple[str, bool]]:
     """Provisionne le serveur de `url_admin` ; renvoie, par utilisateur,
     (variable, mot de passe nouveau ?). Aucun mot de passe dans le retour."""
-    sortie = cible_sortie(sortie)
+    sortie = cible_sortie(sortie, hors_depot)
+    services = cibles_services(sortie_services, hors_depot) if sortie_services is not None else {}
+    if sortie in services.values():
+        raise ProvisionnementRefuse(
+            f"{sortie} est aussi un fichier de --sortie-services : la référence doit être un autre fichier"
+        )
     connus = {} if renouveler else lire_mots_de_passe(sortie)
     nouveaux = {u: secrets.token_urlsafe(32) for u, _role in COMPTES_LOGIN.values() if u not in connus}
     mots_de_passe = {**connus, **nouveaux}
@@ -304,12 +372,15 @@ def provisionner(url_admin: str, sortie: Path, hote: str, port: int, base: str,
         _proprietaire_base(connexion, base)
         _verifier_appartenances(connexion)
         # 2. Le fichier d'abord : un échec plus loin ne perd aucun mot de passe.
-        ecrire_sortie(sortie, {
-            _variable(cle): url_utilisateur(utilisateur, mots_de_passe[utilisateur], hote, port, base)
-            for cle, (utilisateur, _role) in COMPTES_LOGIN.items()
-        })
+        urls = {cle: url_utilisateur(utilisateur, mots_de_passe[utilisateur], hote, port, base)
+                for cle, (utilisateur, _role) in COMPTES_LOGIN.items()}
+        ecrire_sortie(sortie, {_variable(cle): url for cle, url in urls.items()})
         logger.info("URL écrites dans %s (mode 0600) : %s", sortie,
                     ", ".join(_variable(cle) for cle in COMPTES_LOGIN))
+        if services:
+            ecrire_services(services, urls)
+            logger.info("Fichiers par service écrits dans %s (mode 0600) : %s", Path(sortie_services).resolve(),
+                        ", ".join(services))
         # 3. Serveur, vérificateur réappliqué pour chacun.
         creer_roles(connexion)
         for utilisateur, role in COMPTES_LOGIN.values():
@@ -346,13 +417,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--port", required=True, type=int, help="Port PostgreSQL des URL écrites")
     parser.add_argument("--base", required=True, help="Base de l'application")
     parser.add_argument("--renouveler", action="store_true", help="Nouveaux mots de passe pour tous")
+    parser.add_argument("--sortie-services", type=Path, metavar="DOSSIER",
+                        help="Écrit aussi un fichier par service (" + ", ".join(FICHIERS_SERVICES)
+                             + "), chacun avec sa seule URL (mode 0600)")
+    parser.add_argument("--hors-depot", action="store_true",
+                        help="Autorise l'écriture hors de tout dépôt git (conteneur sans git)")
     args = parser.parse_args(argv)
     url_admin = os.environ.get(VARIABLE_URL_ADMIN)
     if not url_admin:
         logger.error("%s absente : URL d'un super-utilisateur exigée", VARIABLE_URL_ADMIN)
         return 1
     try:
-        provisionner(url_admin, args.sortie, args.hote, args.port, args.base, renouveler=args.renouveler)
+        provisionner(url_admin, args.sortie, args.hote, args.port, args.base, renouveler=args.renouveler,
+                     sortie_services=args.sortie_services, hors_depot=args.hors_depot)
     except Exception as erreur:  # noqa: BLE001 — aucune trace : elle pourrait citer l'URL
         refus = isinstance(erreur, ProvisionnementRefuse)
         logger.error("Provisionnement %s (%s) : %s", "refusé" if refus else "en échec",

@@ -22,6 +22,7 @@ from app.data import pmu_client
 from app.data.base_donnees import jour_paris, maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import Repository
+from app.jobs.battement import battre
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,8 @@ def boucle(repository: Repository, passages: Optional[int] = None, horloge: Call
             # Base pas à la révision du code : rien d'écrit, nouvel essai au passage suivant.
             attendre(POLL_SECONDS)
             continue
+        # Battement (healthcheck) une fois par passe, jamais pendant l'attente de head.
+        battre()
         maintenant = horloge()
         if jour_paris(maintenant) != jour:
             manques_signales.clear()

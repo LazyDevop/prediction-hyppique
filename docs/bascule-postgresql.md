@@ -13,15 +13,15 @@ Voir aussi : [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md)
 | # | Précondition | État |
 |---|---|---|
 | P1 | Code 7.2 fusionné dans `main` (7.2-C, B1, B3, correctif des dates, B2a) | **Non** : PR #2 à #6 ouvertes, non fusionnées |
-| P2 | Service `postgres` dans le compose, une `DATABASE_URL` par service, limites mémoire, healthchecks (B2b) | **Non** : prototype seulement (répétition) |
-| P3 | Arrêt propre des services (SIGTERM) | **Non** : `ingestion`, `cotes`, `pronostics` ignorent SIGTERM, tués après 30 s (code 137) ; corriger par `init: true` dans le compose (B2b) |
+| P2 | Service `postgres` dans le compose, une `DATABASE_URL` par service, limites mémoire, healthchecks (B2b) | **Fait dans la branche B2b**, non fusionné : `docker-compose.postgresql.yml` ; essai `b2b-essai` : tous les services sains, chacun avec son utilisateur ([postgresql-dev.md](postgresql-dev.md)) |
+| P3 | Arrêt propre des services (SIGTERM) | **Fait dans la branche B2b**, non fusionné : `init: true` partout ; essai : `docker compose stop` en 2,7 s, code 143, aucun 137 |
 | P4 | Ressources du VPS vérifiées (RAM, disque, version Docker) | **Non** : sortie du script d'audit en lecture seule pas encore reçue |
 | P5 | Fournisseur de stockage objet choisi, identifiants posés, paire de clés `age` générée hors ligne | **Non** |
 | P6 | Sauvegarde et restauration démontrées | Oui (PC) : 36/36 contrôles, RTO 49 à 59 s |
 | P7 | Copie B3 et correction des dates démontrées sur la copie représentative | Oui (PC) : 50/50 contrôles, correction 29 809 décalages |
 | P8 | Répétition complète bout à bout | Oui (PC, ce document §2) |
 | P9 | Nouvelle image déployée d'abord **sur SQLite** (changement séparé, avant la fenêtre) | Non fait ; recommandé (§3, étape 0) |
-| P10 | PostgreSQL non publié sur Internet (Docker contourne ufw) | À garantir dans B2b : aucun `ports:` sur `postgres` |
+| P10 | PostgreSQL non publié sur Internet (Docker contourne ufw) | **Fait dans la branche B2b** : aucun `ports:` sur `postgres` (vérifié par `tests/test_compose.py` et `docker port` à l'essai) ; à recontrôler par `ss -ltn` sur le VPS |
 | P11 | Mode maintenance | **Absent** de l'application : la fenêtre arrête l'api entière (voir §3, étape 2) |
 
 ## 2. Répétition (PC de développement, 2026-12-27)
@@ -107,9 +107,22 @@ soit **15 à 30 min d'interruption**. Prévoir une fenêtre de **60 min**.
 
 ## 3. Runbook détaillé
 
-Conventions : `$DC` = `docker compose` du VPS avec le fichier de B2b. Chaque
-étape a un critère de sortie ; un critère non atteint = **arrêt et retour
-arrière** (§5). Noter l'heure de chaque étape.
+Conventions : `$DC` = `docker compose` dans `/opt/prediction-hyppique`.
+Le mode est choisi par `COMPOSE_FILE` (jamais `-f`, qui empêcherait le
+chargement de l'override du VPS) :
+
+```sh
+SQLITE=docker-compose.yml:docker-compose.override.yml
+PG=docker-compose.yml:docker-compose.override.yml:docker-compose.postgresql.yml
+DC_SQLITE="env COMPOSE_FILE=$SQLITE docker compose"
+DC="env COMPOSE_FILE=$PG docker compose"
+```
+
+L'override du VPS doit aussi nommer l'image du service `sauvegarde`
+(`--no-build`) : à faire en B4. Secrets : `secrets/postgresql/*.env` et
+`secrets/sauvegarde/` ([postgresql-dev.md](postgresql-dev.md), « Compose en
+mode PostgreSQL »). Chaque étape a un critère de sortie ; un critère non
+atteint = **arrêt et retour arrière** (§5). Noter l'heure de chaque étape.
 
 **Étape 0 (J-2 à J-1, hors fenêtre) — déploiement préalable sur SQLite.**
 Déployer l'image 7.2 sur SQLite seul (sans PostgreSQL) : l'api migre la base
@@ -118,12 +131,20 @@ journal « Lignes par table, inchangées », bilans du lendemain normaux. Ce
 changement se retire seul (retour à l'image `b957da5` + sauvegarde du
 démarrage) et sépare le risque « nouveau code » du risque « nouvelle base ».
 
-**Étape 1 (J-1) — préparation.** Construire l'image ; démarrer `postgres`
-seul ; provisionner (`scripts/provisionner_postgresql.py`, fichier `.env.*`
-mode 0600, jamais affiché) ; base vide à `head` par
-`python scripts/demarrer_api.py --sans-serveur` avec l'URL de `migration_user`.
-Critère : `alembic_version` = `0007_quarantaine_historique` ; `ss -ltn` ne
-montre pas 5432 sur une interface publique ; espace disque ≥ 12 Go.
+**Étape 1 (J-1) — préparation.** Vérifier `docker compose version` :
+**2.24.4 ou plus récent** (balises `!override` et `!reset` de la surcouche ;
+une version plus ancienne refuse le fichier). Charger les images (backend et
+sauvegarde) ; `admin.env` et fichiers d'amorçage (postgresql-dev.md) ;
+`$DC up -d --wait postgres` ; provisionner :
+`$DC run --rm --user "$(id -u):$(id -g)" provisionnement` (fichiers
+`secrets/postgresql/*.env` mode 0600, jamais affichés) ; base vide à `head` :
+`$DC run --rm --no-deps api python scripts/demarrer_api.py --sans-serveur`
+(migre avec `DATABASE_URL_MIGRATION`). Lecture seule de la révision :
+`$DC exec postgres psql -U postgres -d hippique -Atc "SELECT version_num FROM
+public.alembic_version"`. Critère : `alembic_version` =
+`0007_quarantaine_historique` ; `docker port` du conteneur postgres vide et
+`ss -ltn` sans 5432 public ; espace disque ≥ 12 Go. Les services SQLite
+(`$DC_SQLITE`) tournent toujours.
 
 **Fenêtre (créneau conseillé : entre 00 h 30 et 05 h, heure de Paris, après
 la dernière course, avant l'ingestion de 06 h UTC, hors veille de grosse
@@ -132,8 +153,9 @@ réunion).**
 1. **Maintenance.** Prévenir les testeurs. Pas de mode maintenance dans
    l'application : l'arrêt de l'api rend l'application indisponible (Traefik
    répond 502/503). Critère : heure T0 notée.
-2. **Arrêt des écritures.** `$DC stop api ingestion cotes pronostics rebuild`
-   (rebuild : vérifier aussi `rebuild_file_terminee`). Critère : `docker ps`
+2. **Arrêt des écritures.** `$DC_SQLITE stop api ingestion cotes pronostics rebuild`
+   (quelques secondes avec `init: true` ; rebuild : vérifier aussi
+   `rebuild_file_terminee`). Critère : `docker ps`
    n'en montre aucun ; `pragma wal_checkpoint(TRUNCATE)` = `(0,0,0)`.
 3. **Sauvegarde SQLite finale.** API backup vers
    `hippique.db.finale-avant-bascule.bak`, `integrity_check` = `ok`, SHA-256
@@ -143,9 +165,9 @@ réunion).**
    lignes possibles depuis). Puis `--appliquer` : code 0, relance = 0 à
    corriger.
 5. **Export.** Copie consolidée `copie-b3.db` (API backup), SHA-256 noté.
-6. **Import PostgreSQL.** `python -m app.jobs.migrer_vers_postgresql --source
-   /app/data/copie-b3.db` (conteneur outil, `migration_user`). Critère :
-   **50/50 OK, code 0**.
+6. **Import PostgreSQL.** `$DC run --rm outils python -m
+   app.jobs.migrer_vers_postgresql --source /app/data/copie-b3.db`
+   (`migration.env` : `migration_user`). Critère : **50/50 OK, code 0**.
 7. **Contrôle des volumes.** Comptes du rapport = comptes de la copie SQLite
    (8 tables). Relever `max(id)` de chaque table : **point de bascule** (base
    du delta, §5).
@@ -157,12 +179,17 @@ réunion).**
 10. **Comptes LOGIN.** Chaque service n'a que son URL ; aucun ne se connecte
     en `postgres` ni en `migration_user` (sauf l'api pour migrer) ;
     `pg_stat_activity` par utilisateur.
-11. **Reconfiguration.** Compose B2b : `DATABASE_URL` par service vers
-    PostgreSQL ; `hippique.db` reste dans le volume, plus monté en écriture
-    par personne (ou renommé `hippique.db.gelee-<date>`).
-12. **Démarrage progressif.** api (attendre `/health` 200), ingestion, cotes,
-    pronostics, à 10 s d'intervalle ; journaux sans refus de la garde des
-    comptes. Heure T1 notée.
+11. **Reconfiguration.** `COMPOSE_FILE=$PG` dans le `.env` du projet (ou
+    `$DC` partout désormais) : chaque service lit son
+    `secrets/postgresql/<service>.env` ; `hippique.db` reste dans le volume,
+    plus lu par personne (ou renommé `hippique.db.gelee-<date>`).
+12. **Démarrage progressif.** `$DC up -d --wait api` (`/health` 200), puis
+    `$DC up -d --wait ingestion`, `cotes`, `pronostics`, `rebuild`, à 10 s
+    d'intervalle (chacun attend l'api saine ; sur le VPS, `rebuild` est
+    dans le profil `rebuild` et ne démarre que s'il est demandé), puis
+    `sauvegarde` ; `$DC ps`
+    tout `healthy` ; journaux sans refus de la garde des comptes. Heure T1
+    notée.
 13. **Tests fonctionnels.** Sans secret : 401. Avec le secret : `/health`,
     `/courses?date=<aujourd'hui>`, `?date=<hier>`, partants et pronostic
     publié de 3 courses récentes, tableau de bord ; l'app mobile affiche les
@@ -171,8 +198,11 @@ réunion).**
     (H-60) : lignes `cotes_instantanees` nouvelles ; pronostics ML du matin
     écrits (`prediction_runs` variante `ml`) ; historique d'un partant
     présent ; bilan du lendemain produit.
-15. **Sauvegarde B2a** immédiate de la base basculée, puis restauration hors
-    VPS dans les 24 h (36/36).
+15. **Sauvegarde B2a** immédiate de la base basculée : le service
+    `sauvegarde` la lance seul au démarrage s'il est après 02 h UTC et
+    qu'aucun manifeste du jour n'existe ; sinon `$DC run --rm sauvegarde
+    python -m app.jobs.sauvegarder_postgresql`. Puis restauration hors VPS
+    dans les 24 h (36/36).
 
 ## 4. Checklists
 
@@ -216,16 +246,27 @@ une copie consolidée, en lecture seule).
 
 | Moment | Écritures dans PostgreSQL ? | Procédure | Perte |
 |---|---|---|---|
-| R0 : avant l'étape 12 (aucun service sur PostgreSQL) | Non | Remettre l'ancien compose (SQLite), `up -d`. Rien à défaire ; supprimer la base PostgreSQL si besoin | Aucune |
-| R1 : services démarrés, delta vide | Non (vérifié par `max(id)` = point de bascule et `n_tup_upd` = 0) | Arrêter les services, compose SQLite, `up -d` ; 38 s mesurées | Aucune |
+| R0 : avant l'étape 12 (aucun service sur PostgreSQL) | Non | `$DC stop sauvegarde`, remise en mode SQLite (ci-dessous), `$DC_SQLITE up -d`. Rien à défaire ; supprimer la base PostgreSQL si besoin | Aucune |
+| R1 : services démarrés, delta vide | Non (vérifié par `max(id)` = point de bascule et `n_tup_upd` = 0) | `$DC stop api ingestion cotes pronostics rebuild sauvegarde`, remise en mode SQLite (ci-dessous), `$DC_SQLITE up -d` ; 38 s mesurées (≈ 8 s avec `init: true`) | Aucune |
 | R2 : écritures faites (fenêtre de retour, jusqu'à J+7) | Oui | ci-dessous | Voir ci-dessous |
 | Au-delà de J+7 | Oui, en volume | Pas de retour vers SQLite : restaurer PostgreSQL depuis B2a | — |
+
+**Remise en mode SQLite (tout retour arrière).** Arrêter aussi `sauvegarde`
+(le mode SQLite ne le connaît pas : il continuerait seul). Puis **éditer le
+`.env` du projet** pour remettre `COMPOSE_FILE=$SQLITE`
+(`docker-compose.yml:docker-compose.override.yml`) : sinon un simple
+`docker compose …` lancé plus tard, sans `$DC_SQLITE`, repasserait en mode
+PostgreSQL. `postgres` peut rester arrêté (`$DC stop postgres`) : ses données
+restent dans `hippique_pgdata`.
 
 **R2, en détail** (mesuré en répétition : 8 lignes écrites après bascule,
 toutes repérées et exportées, absentes de SQLite après retour) :
 
-1. Arrêter tous les services (écritures figées dans PostgreSQL).
-2. Sauvegarde B2a de PostgreSQL (preuve et point de reprise).
+1. Arrêter tous les services, `sauvegarde` compris, sauf `postgres`
+   (`$DC stop api ingestion cotes pronostics rebuild sauvegarde` ; écritures
+   figées dans PostgreSQL).
+2. Sauvegarde B2a de PostgreSQL (preuve et point de reprise) :
+   `$DC run --rm sauvegarde python -m app.jobs.sauvegarder_postgresql`.
 3. **Inventaire du delta** : pour chaque table, lignes `id > point de bascule`
    exportées en CSV (`\copy … to stdout with csv header`) ; `n_tup_upd` et
    `n_tup_del` de `pg_stat_user_tables` pour les modifications.
@@ -238,7 +279,8 @@ toutes repérées et exportées, absentes de SQLite après retour) :
 5. **Modifications** (résultats, cotes de référence/directes, `finalisee`) :
    **non traçables par id.** Remède : relancer l'ingestion des jours écoulés
    depuis T1 sur SQLite (le PMU redonne programmes, partants et résultats).
-6. Compose SQLite, `up -d` ; contrôles fonctionnels (étape 13).
+6. Remise en mode SQLite (`.env` édité, ci-dessus), `$DC_SQLITE up -d` ;
+   contrôles fonctionnels (étape 13).
 7. Garder la base PostgreSQL (ne pas la supprimer) jusqu'à décision.
 
 Conséquence : **prendre la décision de retour le plus tôt possible.** Point
@@ -273,9 +315,10 @@ répétition l'a menée de bout en bout sans écart de données (50/50 contrôle
 arrière en 38 s). Mais six préconditions bloquantes manquent :
 
 1. **P1** : le code n'est pas dans `main` (PR #2 à #6).
-2. **P2/P3/P10** : B2b n'existe pas (compose PostgreSQL, URLs par service,
-   `init: true`, limites mémoire, aucun port publié). La répétition en a
-   validé un prototype.
+2. **P2/P3/P10** : B2b est fait dans sa branche (compose PostgreSQL, URLs
+   par service, `init: true`, limites mémoire, aucun port publié, essai
+   `b2b-essai` réussi) mais pas encore fusionné ; l'override du VPS doit
+   encore nommer l'image `sauvegarde`.
 3. **P4** : ressources du VPS inconnues ; 1,2 Go mesuré pour les conteneurs
    sur 2 Go au total.
 4. **P5** : pas de copie hors VPS possible tant que le fournisseur n'est pas

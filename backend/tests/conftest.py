@@ -73,6 +73,13 @@ def _garde_des_comptes_desactivee():
             os.environ[VARIABLE_ECHAPPEMENT] = avant
 
 
+@pytest.fixture(autouse=True)
+def _battement_temporaire(tmp_path_factory, monkeypatch):
+    """Story 7.2-B2b : les boucles battent (app/jobs/battement.py) dans un
+    fichier temporaire propre à chaque test, jamais dans /tmp/battement."""
+    monkeypatch.setenv("BATTEMENT_FICHIER", str(tmp_path_factory.mktemp("battement") / "battement"))
+
+
 def postgres_actif() -> bool:
     return URL_POSTGRES_TEST is not None
 

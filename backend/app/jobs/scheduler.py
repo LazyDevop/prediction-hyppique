@@ -7,6 +7,7 @@ from typing import Optional
 from app.data.base_donnees import en_utc, jour_paris, maintenant_utc
 from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
+from app.jobs.battement import battre
 from app.jobs.ingest_daily import rafraichir_terrains_du_jour, run
 from app.jobs.predict import predire_courses_a_venir
 
@@ -58,6 +59,8 @@ def main(attendre=time.sleep) -> None:
     # Rien n'est écrit tant que la base n'est pas à la révision du code
     # (migrée par le démarrage de l'api) : attente puis nouvel essai.
     attendre_base_a_jour(repository, attendre)
+    # Battement (healthcheck) une fois par passe, jamais pendant l'attente de head.
+    battre()
     last_run: Optional[date] = None
     last_attempt: Optional[datetime] = None
     last_terrain_refresh: Optional[datetime] = None
@@ -79,6 +82,7 @@ def main(attendre=time.sleep) -> None:
 
     while True:
         attendre_base_a_jour(repository, attendre)
+        battre()
         now = maintenant_utc()
         jour = jour_paris(now)
         if ingestion_due(now, last_run, last_attempt):

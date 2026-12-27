@@ -329,13 +329,40 @@ def test_cible_non_ignoree_refusee_avant_tout_changement(depot, tmp_path):
     prov = _provisionnement()
     base = f"{conftest.PREFIXE_BASES}jamais_creee"
     verifs = verificateurs()
-    for cible in (depot / "sortie.txt", tmp_path / ".env.hors_depot"):
-        with pytest.raises(prov.ProvisionnementRefuse, match="ignoré par git"):
+    # Story 7.2-B2b : hors de tout dépôt git, refus sauf --hors-depot.
+    for cible, motif in ((depot / "sortie.txt", "ignoré par git"),
+                         (tmp_path / ".env.hors_depot", "hors de tout dépôt git")):
+        with pytest.raises(prov.ProvisionnementRefuse, match=motif):
             _provisionner(cible, base=base)
         assert not cible.exists()
     with conftest._moteur_admin().connect() as connexion:
         assert connexion.execute(text("SELECT count(*) FROM pg_database WHERE datname = :b"), {"b": base}).scalar() == 0
     assert verificateurs() == verifs
+
+
+def test_fichiers_par_service_hors_depot_connectent_chacun_son_utilisateur(sortie, tmp_path_factory):
+    """Story 7.2-B2b : --sortie-services et --hors-depot (conteneur sans git).
+    La référence est une copie du fichier partagé : mêmes mots de passe (les
+    URL du fichier partagé restent valables) ; chaque fichier ne donne que
+    son utilisateur."""
+    prov = _provisionnement()
+    dossier = tmp_path_factory.mktemp("secrets_hors_depot")
+    reference = dossier / "provisionnement.env"
+    shutil.copyfile(sortie, reference)
+    hote, port = _hote_port()
+    prov.provisionner(conftest.URL_POSTGRES_TEST, reference, hote, port, BASE,
+                      sortie_services=dossier, hors_depot=True)
+    assert se_connecte(urls(sortie)["API"]) == "api_user"
+    attendus = {"api.env": ("DATABASE_URL", "api_user"), "ingestion.env": ("DATABASE_URL", "ingestion_user"),
+                "cotes.env": ("DATABASE_URL", "cotes_user"), "pronostics.env": ("DATABASE_URL", "pronostics_user"),
+                "sauvegarde.env": ("DATABASE_URL_SAUVEGARDE", "sauvegarde_user"),
+                "migration.env": ("DATABASE_URL_MIGRATION", "migration_user")}
+    for nom, (variable, utilisateur) in attendus.items():
+        lignes = dict(l.split("=", 1) for l in (dossier / nom).read_text(encoding="utf-8").splitlines())
+        assert se_connecte(lignes[variable]) == utilisateur, nom
+    api = dict(l.split("=", 1) for l in (dossier / "api.env").read_text(encoding="utf-8").splitlines())
+    assert set(api) == {"DATABASE_URL", "DATABASE_URL_MIGRATION"}
+    assert se_connecte(api["DATABASE_URL_MIGRATION"]) == "migration_user"
 
 
 def test_base_existante_d_un_autre_proprietaire_refusee(depot, sortie):

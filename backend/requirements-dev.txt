@@ -1,2 +1,4 @@
 -r requirements.txt
 pytest
+# Story 7.2-B2b : lecture des fichiers compose sans Docker (tests/test_compose.py)
+PyYAML
