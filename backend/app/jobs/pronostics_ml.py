@@ -42,9 +42,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as heure_du_jour, timedelta, timezone, tzinfo
 from typing import Callable, Dict, List, Optional, Set, Tuple
-from zoneinfo import ZoneInfo
 
-from app.data.base_donnees import en_utc, maintenant_utc
+from app.data.base_donnees import PARIS, en_utc, maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import RAISON_DONNEES_MANQUANTES, RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
@@ -62,7 +61,6 @@ DOSSIER_COMBINE = os.environ.get("PRONOSTICS_MODELE_COMBINE", "/app/modele/combi
 POLL_DEFAUT_SECONDS = 30.0
 HEURE_DEFAUT = 7
 TOLERANCE_VERIFICATION = 1e-6
-PARIS = ZoneInfo("Europe/Paris")
 # Fuseau d'un instant naïf passé à heure_paris (les horloges et les
 # instants lus en base sont UTC conscients depuis la story 7.2-C) ; None :
 # celui du système. Les tests l'injectent.

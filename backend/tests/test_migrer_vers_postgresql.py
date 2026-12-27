@@ -70,6 +70,14 @@ PERFORMANCES = [
     (6, 3, None, "2026-10-01", "Enghien", "attele", None, 2150.0, 10, 9, 1, "Bon", None, "pmu"),
     (7, 7, 2, "2026-11-15", "Pau", "haies", 18000.0, 3500.0, 8, None, 0, None, "T", "pmu"),
 ]
+QUARANTAINE = [
+    # id, id_origine, cheval, participation, date, hippodrome, discipline, allocation, distance, nb, rang,
+    # impute, terrain, incident, source, id_conservee, motif, ecartee_le (révision 0007)
+    (1, 5, 3, 1, "2026-10-31", "Vincennes", "attele", 20000.0, 2700.0, 12, 4, 0, None, None, "pmu", 2,
+     "doublon_decale", "2026-12-27 09:28:30.123456"),
+    (4, 9, 7, None, "2026-11-14", "Pau", None, None, None, None, None, 1, "Lourd", "T", "pmu", None,
+     "doublon_decale", "2026-12-27 09:28:31.000000"),
+]
 COTES = [
     # id, course, participation, num, cible, pris_le, cote_direct, direct_le, cote_ref, ref_le, statut, brut
     (1, 1, 1, 1, 60, "2026-12-01 12:15:03.123456", 3.4, "2026-12-01 12:15:00.000000", 4.5, None, "OK", '{"x": 1}'),
@@ -114,6 +122,9 @@ COLONNES = {
                       "donnees_brutes",
     "performances_historiques": "id, cheval_id, participation_id, date_course, hippodrome, discipline, allocation, "
                                 "distance, nb_participants, rang, rang_impute, terrain, incident, source",
+    "performances_historiques_quarantaine": "id, id_origine, cheval_id, participation_id, date_course, hippodrome, "
+                                            "discipline, allocation, distance, nb_participants, rang, rang_impute, "
+                                            "terrain, incident, source, id_conservee, motif, ecartee_le",
     "cotes_instantanees": "id, course_id, participation_id, num_pmu, cible_minutes, pris_le, cote_direct, "
                           "cote_direct_le, cote_reference, cote_reference_le, statut, brut",
     "prediction_runs": "id, course_id, cree_le, variante, degradee, manques, installation_id, donnees_modifiees, "
@@ -124,7 +135,8 @@ COLONNES = {
 }
 DONNEES = {
     "courses": COURSES, "chevaux": CHEVAUX, "participations": PARTICIPATIONS,
-    "performances_historiques": PERFORMANCES, "cotes_instantanees": COTES, "prediction_runs": RUNS,
+    "performances_historiques": PERFORMANCES, "performances_historiques_quarantaine": QUARANTAINE,
+    "cotes_instantanees": COTES, "prediction_runs": RUNS,
     "prediction_chevaux": PRONOSTICS_CHEVAUX,
 }
 ATTENDU = {nom: len(lignes) for nom, lignes in DONNEES.items()}
@@ -382,7 +394,9 @@ def test_copie_complete_puis_controles(source, cible, capsys):
     rapport = capsys.readouterr().out
     assert "ECHEC" not in rapport
     for controle in ("courses.empreinte", "agregat.somme_probabilite_par_variante", "prediction_runs.structure",
-                     "structure.contraintes_validees", "prediction_chevaux.sequence", "source.empreinte_inchangee"):
+                     "structure.contraintes_validees", "prediction_chevaux.sequence", "source.empreinte_inchangee",
+                     "performances_historiques_quarantaine.empreinte",
+                     "performances_historiques_quarantaine.structure"):
         assert f"OK    {controle}" in rapport
     assert compter(nom) == ATTENDU
     assert all(statut == outil.TERMINE for _d, _n, statut in journal(nom).values())

@@ -433,3 +433,56 @@ def test_h15_prise_avec_tolerance_deux_minutes(repo):
     with patch.object(cotes_instantanees.pmu_client, "get_participants", side_effect=_participants()) as part:
         cotes_instantanees.prendre_instantanes(repo, DEPART - timedelta(minutes=12, seconds=30))
     part.assert_not_called()  # H-15 fermée après 2 min, H-10 pas encore ouverte
+
+
+# -- jour de course de Paris (correctif des dates)
+
+def test_course_du_jour_de_paris_prise_le_soir_utc(repo):
+    """23:15 UTC le 15 janvier : à Paris c'est le 16 ; une course datée du 16
+    part à 23:45 UTC le 15 (00:45 à Paris). Son H-30 est pris : la fenêtre des
+    jours suit le jour de Paris, pas `maintenant.date()` (le 15 UTC)."""
+    depart = utc(2026, 1, 15, 23, 45)
+    course = repo.upsert_course(CourseInfo(
+        date=date(2026, 1, 16), numero_reunion=3, numero_course=1, hippodrome="PAU", pays="FRA",
+        libelle="Prix Nuit", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=None,
+        corde=None, nb_partants_declares=3, arrivee_definitive=False, heure_depart=depart,
+    ))
+    repo.save_partants(course.id, [make_partant(n) for n in range(1, 4)])
+    with patch.object(cotes_instantanees.pmu_client, "get_participants", side_effect=_participants()) as part:
+        bilan = cotes_instantanees.prendre_instantanes(repo, utc(2026, 1, 15, 23, 15))
+    part.assert_called_once_with(date(2026, 1, 16), 3, 1)
+    assert bilan.pris == 3
+    assert {l.cible_minutes for l in _lignes(repo)} == {30}
+
+
+def test_h60_d_une_course_du_lendemain_de_paris(repo):
+    """22:45 UTC le 15 janvier : à Paris il est 23:45, toujours le 15. Une
+    course datée du 16 part à 23:45 UTC (00:45 à Paris) : son H-60 s'ouvre
+    maintenant, la fenêtre des jours doit donc inclure le lendemain de Paris."""
+    depart = utc(2026, 1, 15, 23, 45)
+    course = repo.upsert_course(CourseInfo(
+        date=date(2026, 1, 16), numero_reunion=4, numero_course=1, hippodrome="PAU", pays="FRA",
+        libelle="Prix Minuit", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=None,
+        corde=None, nb_partants_declares=3, arrivee_definitive=False, heure_depart=depart,
+    ))
+    repo.save_partants(course.id, [make_partant(n) for n in range(1, 4)])
+    with patch.object(cotes_instantanees.pmu_client, "get_participants", side_effect=_participants()) as part:
+        bilan = cotes_instantanees.prendre_instantanes(repo, utc(2026, 1, 15, 22, 45))
+    part.assert_called_once_with(date(2026, 1, 16), 4, 1)
+    assert bilan.pris == 3
+    assert {l.cible_minutes for l in _lignes(repo)} == {60}
+
+
+def test_boucle_change_de_jour_au_minuit_de_paris_pas_au_minuit_utc(repo):
+    """23:30 UTC puis 00:30 UTC : même jour de Paris (le 16), les manques
+    signalés sont gardés ; le jour initial de la boucle est déjà celui de Paris."""
+    instants = iter([utc(2026, 1, 15, 23, 30), utc(2026, 1, 16, 0, 30)])
+    tailles = []
+
+    def passage(repository, maintenant, manques_signales, horloge=None):
+        tailles.append(len(manques_signales))
+        manques_signales.add((maintenant.hour, 0))
+
+    with patch.object(cotes_instantanees, "prendre_instantanes", side_effect=passage):
+        cotes_instantanees.boucle(repo, passages=2, horloge=lambda: next(instants), attendre=lambda _s: None)
+    assert tailles == [0, 1]

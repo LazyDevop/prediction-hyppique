@@ -26,7 +26,7 @@ from datetime import date, timedelta
 from typing import List, Optional, Tuple
 
 from app.data import pmu_client
-from app.data.base_donnees import maintenant_utc
+from app.data.base_donnees import jour_paris, maintenant_utc
 from app.jobs import predict
 from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
@@ -140,7 +140,7 @@ def rebuild_plage(repository: Repository, date_debut: date, date_fin: date, rejo
 
 
 def parse_args(argv: Optional[List[str]] = None, today: Optional[date] = None) -> argparse.Namespace:
-    today = today or date.today()
+    today = today or jour_paris()
     parser = argparse.ArgumentParser(description="Reconstruction de l'historique depuis PMU turfinfo")
     parser.add_argument("--date-debut", type=date.fromisoformat, required=True)
     parser.add_argument("--date-fin", type=date.fromisoformat, required=True)

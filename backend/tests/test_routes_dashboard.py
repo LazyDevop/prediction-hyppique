@@ -219,3 +219,21 @@ def test_dashboard_data_evalue_les_paris(repo):
     [ligne] = data["pronostics_du_jour"]
     assert ligne["paris"]["couple_ordre"] is True and ligne["paris"]["couple_desordre"] is True
     assert ligne["paris"]["trio_ordre"] is None
+
+
+def test_dashboard_data_sans_jour_prend_le_jour_de_paris(repo, monkeypatch):
+    """23:30 UTC le 17 : à Paris, c'est déjà le 18 (correctif des dates de
+    Paris) ; le même jour sert au suivi et à la liste des pronostics."""
+    from app.data import base_donnees
+
+    course_pronostiquee(repo, 1, "plat", gagnant=1)
+    monkeypatch.setattr(base_donnees, "maintenant_utc", lambda: utc(2026, 10, 17, 23, 30))
+    jours = []
+    reel_suivi, reel_liste = repo.suivi_du_jour, repo.pronostics_du_jour
+    monkeypatch.setattr(repo, "suivi_du_jour", lambda jour: jours.append(jour) or reel_suivi(jour))
+    monkeypatch.setattr(repo, "pronostics_du_jour", lambda jour, v: jours.append(jour) or reel_liste(jour, v))
+
+    donnees = client.get("/dashboard/data").json()
+
+    assert jours == [date(2026, 10, 18), date(2026, 10, 18)]
+    assert donnees["suivi"]["jour"] == "2026-10-18" and donnees["suivi"]["courses"] == 1

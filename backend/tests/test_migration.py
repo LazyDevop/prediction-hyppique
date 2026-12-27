@@ -772,20 +772,32 @@ def _sqlite_master(chemin: Path):
         connexion.close()
 
 
+# Tables ajoutées sur SQLite après l'instantané, par une révision qui le dit
+# (0007 : quarantaine de l'historique, correctif des dates de Paris).
+TABLES_AJOUTEES_SQLITE = {"performances_historiques_quarantaine"}
+
+
+def _hors_tables_ajoutees(master):
+    return [ligne for ligne in master if ligne[2] not in TABLES_AJOUTEES_SQLITE]
+
+
 def test_sqlite_master_identique_a_la_baseline_d_avant_les_schemas(tmp_path):
     """`upgrade head` sur SQLite produit, octet pour octet, le sqlite_master
     de la baseline d'avant la story 7.2-A (instantané pris au commit
-    766731054919)."""
+    766731054919), plus les seules tables ajoutées depuis par une révision."""
     chemin = tmp_path / "head.db"
     command.upgrade(migration.config_alembic(_url(chemin)), "head")
 
     attendu = json.loads(SNAPSHOT_SQLITE_MASTER.read_text(encoding="utf-8"))
-    assert _sqlite_master(chemin) == attendu
+    master = _sqlite_master(chemin)
+    assert _hors_tables_ajoutees(master) == attendu
+    assert {ligne[2] for ligne in master} - {ligne[2] for ligne in attendu} == TABLES_AJOUTEES_SQLITE
 
 
 def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_path):
     """Base de production (estampillée à la baseline, avec des lignes) :
-    0002, 0003 et 0004 ne font rien sur SQLite (instants : texte inchangé)."""
+    0002 à 0006 ne font rien sur SQLite (instants : texte inchangé), 0007 ajoute
+    une table vide."""
     chemin = tmp_path / "production.db"
     config = migration.config_alembic(_url(chemin))
     command.upgrade(config, migration.REVISION_BASELINE)
@@ -798,8 +810,10 @@ def test_upgrade_d_une_base_baseline_peuplee_ne_change_ni_schema_ni_lignes(tmp_p
     command.upgrade(config, "head")
 
     assert _revision(chemin) == migration.revision_head() != migration.REVISION_BASELINE
-    assert _sqlite_master(chemin) == schema_avant
-    assert _compter(chemin) == lignes_avant
+    # Tables existantes inchangées ; seules s'ajoutent celles des révisions qui en créent (0007).
+    assert _hors_tables_ajoutees(_sqlite_master(chemin)) == schema_avant
+    assert {ligne[2] for ligne in _sqlite_master(chemin)} - {ligne[2] for ligne in schema_avant} == TABLES_AJOUTEES_SQLITE
+    assert _compter(chemin) == {**lignes_avant, **{t: 0 for t in TABLES_AJOUTEES_SQLITE}}
     assert sum(lignes_avant.values()) > 0
     assert _instants_texte(chemin) == instants_avant
     assert instants_avant["prediction_runs.cree_le"] == [("2026-11-14 07:00:00", "text")]
@@ -1030,6 +1044,7 @@ SITES_REPOSITORY = {
     "app/jobs/build_features.py": 1,
     "app/jobs/purge_open_pmu.py": 1,
     "app/jobs/bilan_pronostics.py": 1,
+    "app/jobs/corriger_dates_historique.py": 1,
     "app/jobs/ingest_daily.py": 1,
     "app/jobs/predict.py": 1,
     "scripts/demarrer_api.py": 1,

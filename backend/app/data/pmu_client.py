@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from app.data.base_donnees import date_paris
 from app.engine.constants import TERRAIN_COEFFICIENTS_GRASS, TERRAIN_COEFFICIENTS_PSF
 
 logger = logging.getLogger(__name__)
@@ -90,9 +91,9 @@ def _normalize_name(name: str) -> str:
 
 
 def _epoch_ms_to_date(value: Optional[int]) -> Optional[date]:
-    if value is None:
-        return None
-    return datetime.fromtimestamp(value / 1000).date()
+    """Date de course PMU (minuit de Paris en millisecondes epoch) : date
+    civile à Paris, quel que soit le fuseau de la machine qui ingère."""
+    return date_paris(value)
 
 
 def _epoch_ms_to_instant(value) -> Optional[datetime]:

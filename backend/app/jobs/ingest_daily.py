@@ -3,6 +3,7 @@ import logging
 from datetime import date, timedelta
 
 from app.data import pmu_client
+from app.data.base_donnees import jour_paris
 from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
 
@@ -76,7 +77,7 @@ def run(repository: Repository, today: date, days_ahead: int = 1) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="Ingestion quotidienne du programme PMU")
-    parser.add_argument("--date", type=lambda s: date.fromisoformat(s), default=date.today())
+    parser.add_argument("--date", type=lambda s: date.fromisoformat(s), default=jour_paris())
     parser.add_argument("--days-ahead", type=int, default=1)
     args = parser.parse_args()
 

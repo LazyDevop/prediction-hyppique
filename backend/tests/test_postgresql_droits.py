@@ -31,6 +31,7 @@ pytestmark = pytest.mark.skipif(not conftest.postgres_actif(), reason=conftest.R
 ROLES = ("role_ingestion", "role_cotes", "role_pronostics", "role_api", "role_backoffice")
 PROPRIETAIRE = "role_proprietaire"
 TABLES = ("chevaux", "cotes_instantanees", "courses", "participations", "performances_historiques",
+          "performances_historiques_quarantaine",
           "prediction_chevaux", "prediction_runs")
 TABLES_JAMAIS_REECRITES = ("prediction_runs", "prediction_chevaux", "cotes_instantanees")
 DEPART = datetime(2026, 12, 24, 15, 0)
@@ -683,7 +684,8 @@ def _longueurs_incident(engine) -> dict:
     with engine.connect() as connexion:
         return dict(connexion.execute(text(
             "SELECT table_name, character_maximum_length FROM information_schema.columns "
-            "WHERE table_schema = 'courses' AND column_name = 'incident'")).all())
+            "WHERE table_schema = 'courses' AND column_name = 'incident' "
+            "AND table_name IN ('participations', 'performances_historiques')")).all())
 
 
 def test_0006_downgrade_puis_upgrade_sur_tables_sans_code_long(url, proprietaire, course):

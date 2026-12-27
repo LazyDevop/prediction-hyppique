@@ -31,11 +31,12 @@ import os
 import random
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as heure_du_jour, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import Date, bindparam, text
 
+from app.data.base_donnees import en_utc, jour_paris
 from app.data.migration import exiger_base_a_jour
 from app.data.repository import STATUT_PUBLIE, Repository
 
@@ -265,18 +266,25 @@ def arrivees_manquantes(repository: Repository, jour: date) -> int:
 
 
 def ecrire_si_du(repository: Repository, maintenant: datetime, heure: int, dossier: str = DOSSIER_BILANS) -> Optional[str]:
-    """Écrit le bilan de la veille une fois, à partir de `heure`. Tant que des
-    arrivées de la veille manquent, attend jusqu'à `heure` + ATTENTE_ARRIVEES
-    puis écrit quand même (courses écartées et comptées). Un fichier déjà
-    présent n'est jamais réécrit (survit aux redémarrages)."""
-    if maintenant.hour < heure:
-        return None
-    veille = maintenant.date() - timedelta(days=1)
+    """Écrit le bilan de la veille une fois, à partir de `heure` UTC. Tant que
+    des arrivées de la veille manquent, attend ATTENTE_ARRIVEES_HEURES après
+    `heure` puis écrit quand même (courses écartées et comptées). Un fichier
+    déjà présent n'est jamais réécrit (survit aux redémarrages).
+
+    Jour cible = date civile UTC de `maintenant - heure` (même règle que
+    l'ingestion, `scheduler.jour_cible`) ; le bilan porte sur la veille du
+    jour cible. Pour `heure` < 22, c'est le bilan de la veille du jour de
+    Paris à partir de `heure` UTC, jamais dès minuit à Paris ; pour `heure`
+    >= 22, il part bien à `heure` UTC. Le bilan d'un jour reste dû pendant
+    24 h (rattrapage après une veille du PC)."""
+    seuil_utc = en_utc(maintenant) - timedelta(hours=heure)
+    jour = seuil_utc.date()
+    depuis_le_seuil = seuil_utc - datetime.combine(jour, heure_du_jour(0), tzinfo=timezone.utc)
+    veille = jour - timedelta(days=1)
     chemin = chemin_rapport(dossier, veille)
     if os.path.exists(chemin):
         return None
-    limite = min(heure + ATTENTE_ARRIVEES_HEURES, 23)
-    if maintenant.hour < limite and arrivees_manquantes(repository, veille):
+    if depuis_le_seuil < timedelta(hours=ATTENTE_ARRIVEES_HEURES) and arrivees_manquantes(repository, veille):
         return None
     contenu = rapport_quotidien(repository, veille)
     os.makedirs(dossier, exist_ok=True)
@@ -307,7 +315,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     repository = Repository()
     exiger_base_a_jour(repository)
-    fin = args.fin or (date.today() - timedelta(days=1))
+    fin = args.fin or (jour_paris() - timedelta(days=1))
     if args.jours is not None:
         debut = fin - timedelta(days=args.jours - 1)
     else:

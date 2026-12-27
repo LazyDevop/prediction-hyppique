@@ -456,3 +456,39 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
   summary: `verifier_valeurs` only checks text length and NUL characters. Other SQLite type-affinity surprises (text stored in an Integer or Float column, an integer beyond int4, an unreadable date) would fail mid-copy with exit 1 instead of a refusal before any write.
   evidence: Review of 7.2-B3 (2026-12-27); none seen on the representative copy (45/45 at head).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: The ML features built on 2026-11-16 include the shifted duplicates and the history rows dated the day before. Whether to retrain once the history is corrected is an owner decision, to be made from the daily bilans.
+  evidence: Representative copy (2026-12-27, hardened rule): 29,809 proven shifts, 24,229 duplicates quarantined and 5,580 rows re-dated by `corriger_dates_historique`; 2 conflicts left as they are.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: 37,599 history rows are unverifiable (no race of the horse at that track on the day or the day after; 36,109 from 2026), including 2,173 that still form a J/J+1 pair with another row. Re-dating them or refetching them is "Ask First" in the spec.
+  evidence: Simulation then apply on the representative copy (2026-12-27); the evidence query for J/J+1 pairs goes from 26,409 to 2,180 (2,173 with an unverifiable day-J row, 5 with a correct day-J row, 2 conflicts: next-day race with a different distance, left as they are).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: Mobile cache: a programme cached before this fix may hold a naive `heure_depart`; `CourseSummary.fromCacheMap` now rejects it, so `getProgramme` returns an empty list for that day until the programme is refreshed from the API. `CourseSuivie.fromCacheMap` still reads a naive instant as device-local time; align it with the UTC-or-offset rule later.
+  evidence: `mobile/lib/models/course_summary.dart` (`_instantUtc` throws `FormatException` on a naive string); `CourseSuivie` untouched by the fix.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: Performance: `corriger_dates_historique --appliquer` writes the quarantine and re-dates row by row (one INSERT … SELECT and one UPDATE per row, each checked), about 2 minutes on SQLite for ~30,000 rows. Acceptable for a one-shot correction; batch it if the job is ever run regularly.
+  evidence: Apply on a fresh copy of the representative copy (2026-12-27): 98 s in all, including the backup (~13 s) and the two full analyses.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: Duplicates always keep the J+1 twin, even when the quarantined row carries information the twin lacks (a `participation_id`, a non-imputed rank, an incident). Decide a merge rule (which fields to take from the quarantined row) before retraining on the corrected history.
+  evidence: Loop 1 apply on the representative copy: 6,170 of the 24,229 quarantined duplicates differ from their twin in rank or field size; the quarantine keeps every value, so a merge can still be done later.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: The dedicated backup `hippique.db.avant-correction-dates-<UTC>.bak` is a plain, unencrypted full copy of the database, kept forever next to it (no rotation, by owner decision). Attach it to the retention and encryption rules of 7.2-B2a (encrypted backups) and 7.2-B4 (cutover clean-up).
+  evidence: `corriger_dates_historique.sauvegarder_sqlite`; 1.9 GB file on the representative copy.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: On SQLite, `INTEGER PRIMARY KEY` without `AUTOINCREMENT` may reuse the largest id after a delete: a history row deleted into quarantine with the current max id can see its id given to a new row, weakening the `id_origine` / `id_conservee` traceability (and a later quarantine of that new row would collide on the unique `id_origine`, refusing the correction).
+  evidence: `models.PerformanceHistorique.id` (SQLite rowid semantics); PostgreSQL sequences never reuse ids.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: `pronostics_ml.heure_paris` still reads a naive instant in `FUSEAU_HORLOGE`, which defaults to the system zone (`astimezone()`), whereas `base_donnees.jour_paris` reads a naive instant as UTC. Align both on one rule for naive instants.
+  evidence: `backend/app/jobs/pronostics_ml.py` (`heure_paris`, `FUSEAU_HORLOGE = None`) vs `backend/app/data/base_donnees.py` (`jour_paris`).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-fix-dates-civiles-paris.md`
+  summary: The correction compares `hippodrome` and `discipline` strictly between `courses` and `performances_historiques`. Part of the 37,599 unverifiable rows may be label variants (accents, case, sponsor names, discipline spelled differently) rather than missing races. Measure the variants before deciding to re-date or refetch them.
+  evidence: Classification rule in `corriger_dates_historique._requete` (equality joins on `hippodrome`, `meme_course` on `discipline`).

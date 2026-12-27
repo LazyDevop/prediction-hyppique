@@ -38,6 +38,9 @@ INSTANTS = (
     ("cotes_instantanees", "cote_direct_le"),
     ("cotes_instantanees", "cote_reference_le"),
 )
+# Colonne d'instant créée après 0004, directement en InstantUTC (révision
+# 0007, quarantaine de l'historique) : hors des tests de conversion de 0004.
+INSTANTS_CREES_APRES_0004 = (("performances_historiques_quarantaine", "ecartee_le"),)
 sans_postgres = pytest.mark.skipif(not conftest.postgres_actif(), reason=conftest.RAISON_SANS_POSTGRES)
 
 
@@ -61,10 +64,10 @@ def _heure_depart(repo: Repository, course_id: int):
 
 # -- le type, sur le dialecte de la suite
 
-def test_les_huit_colonnes_d_instant_sont_instant_utc():
+def test_les_colonnes_d_instant_sont_instant_utc():
     colonnes = {(t.name, c.name) for t in Base.metadata.sorted_tables for c in t.columns
                 if isinstance(c.type, InstantUTC)}
-    assert colonnes == set(INSTANTS)
+    assert colonnes == set(INSTANTS) | set(INSTANTS_CREES_APRES_0004)
 
 
 def test_ecriture_consciente_hors_utc_relue_en_utc(tmp_path):
@@ -263,7 +266,7 @@ def test_postgresql_colonnes_timestamptz_et_session_en_utc(tmp_path):
                 "SELECT data_type FROM information_schema.columns "
                 "WHERE table_schema = 'courses' AND table_name = :t AND column_name = :c"
             ), {"t": t, "c": c}).scalar()
-            for t, c in INSTANTS
+            for t, c in INSTANTS + INSTANTS_CREES_APRES_0004
         }
         assert connexion.execute(text("SHOW timezone")).scalar() == "UTC"
         brut = connexion.execute(text("SELECT heure_depart::text FROM courses WHERE id = :i"), {"i": cid}).scalar()
@@ -330,7 +333,8 @@ def test_postgresql_upgrade_0004_lignes_existantes_lues_en_utc():
     engine = moteur_migration(url)
     try:
         assert set(_types(engine).values()) == {"timestamp with time zone"}
-        assert migration.compter_lignes(engine) == lignes_avant
+        # Seule s'ajoute la table vide de la révision 0007 (quarantaine).
+        assert migration.compter_lignes(engine) == {**lignes_avant, "courses.performances_historiques_quarantaine": 0}
         valeurs = _valeurs_texte(engine)
         assert valeurs == {
             ("courses", "heure_depart"): ["2026-11-23 14:05:00+00", None],

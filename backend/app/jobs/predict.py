@@ -11,7 +11,7 @@ import logging
 from datetime import date, datetime
 from typing import List, Optional
 
-from app.data.base_donnees import maintenant_utc
+from app.data.base_donnees import jour_paris, maintenant_utc
 from app.data.models import Course
 from app.data.migration import exiger_base_a_jour
 from app.data.repository import Repository
@@ -52,7 +52,7 @@ def predire_course(repository: Repository, course: Course, variante: str, mainte
 
 def predire_courses_a_venir(repository: Repository, maintenant: datetime) -> None:
     a_venir = [
-        c for c in repository.list_courses_for_date(maintenant.date())
+        c for c in repository.list_courses_for_date(jour_paris(maintenant))
         if c.heure_depart is not None and c.heure_depart > maintenant
     ]
     for course in a_venir:
@@ -60,7 +60,7 @@ def predire_courses_a_venir(repository: Repository, maintenant: datetime) -> Non
             predire_course(repository, course, "live", maintenant)
         except Exception:
             logger.exception("Echec du pronostic de la course %s", course.id)
-    logger.info("%d pronostic(s) enregistré(s) pour les courses à venir du %s", len(a_venir), maintenant.date())
+    logger.info("%d pronostic(s) enregistré(s) pour les courses à venir du %s", len(a_venir), jour_paris(maintenant))
 
 
 def rejouer(repository: Repository, jour: date, maintenant: datetime) -> None:
