@@ -15,6 +15,11 @@ from app.data.base_donnees import InstantUTC
 # app/data/base_donnees.py les ramène dans l'espace de noms unique.
 SCHEMA = "courses"
 
+# Code d'incident PMU : jusqu'à 35 caractères (DISQUALIFIE_POUR_ALLURE_IRREGULIERE).
+# 64 sur PostgreSQL (révision 0006) ; SQLite ne fait pas respecter la longueur
+# et garde sa déclaration d'origine, sans reconstruction de table.
+INCIDENT = String(16).with_variant(String(64), "postgresql")
+
 
 class Base(DeclarativeBase):
     # Index implicites (`index=True`) nommés sans le schéma, comme avant :
@@ -83,7 +88,7 @@ class Participation(Base):
     cote_reference_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     cote_direct_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     rang_arrivee: Mapped[Optional[int]] = mapped_column(Integer)
-    incident: Mapped[Optional[str]] = mapped_column(String(16))
+    incident: Mapped[Optional[str]] = mapped_column(INCIDENT)
     inedit: Mapped[bool] = mapped_column(Boolean, default=False)
     driver: Mapped[Optional[str]] = mapped_column(String(128))
     entraineur: Mapped[Optional[str]] = mapped_column(String(128))
@@ -124,7 +129,7 @@ class PerformanceHistorique(Base):
     # pas une place officielle.
     rang_impute: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="0")
     terrain: Mapped[Optional[str]] = mapped_column(String(64))
-    incident: Mapped[Optional[str]] = mapped_column(String(16))
+    incident: Mapped[Optional[str]] = mapped_column(INCIDENT)
     source: Mapped[str] = mapped_column(String(16), default="pmu")
     cheval: Mapped[Cheval] = relationship(back_populates="performances_historiques")
 

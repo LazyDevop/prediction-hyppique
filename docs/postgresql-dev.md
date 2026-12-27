@@ -6,8 +6,8 @@ code et la chaîne Alembic tournent aussi sur PostgreSQL 17, avec trois schémas
 explique comment lancer la suite de tests contre un PostgreSQL local, et
 (story 7.2-B1) comment provisionner les rôles et les utilisateurs LOGIN d'un
 serveur. Le service `postgres` du compose et les sauvegardes `pg_dump`
-viennent avec la story 7.2-B2, la copie des données avec 7.2-B3, la bascule
-avec 7.2-B4.
+viennent avec la story 7.2-B2, la bascule avec 7.2-B4. La copie des données
+(7.2-B3) est décrite dans [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md).
 
 ## Ce qui change selon la base
 
@@ -284,9 +284,14 @@ provisionnement).
   dans le fichier du provisionnement), `pg_dump` quotidien chiffré par `age`
   et sauvegarde avant migration sur PostgreSQL (aujourd'hui refusée), compte
   de sauvegarde en lecture seule.
-- 7.2-B3 : copie SQLite → PostgreSQL sous `role_proprietaire`. Attention : le
-  scellement (0003) refuse les chevaux d'un run validé dans une autre
-  transaction ; un run et ses chevaux doivent être copiés ensemble.
+- 7.2-B3 (fait) : copie SQLite → PostgreSQL sous `role_proprietaire`,
+  reprenable et vérifiée (`python -m app.jobs.migrer_vers_postgresql`) ; voir
+  [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md).
+  `participations.incident` (`varchar(16)`) était trop court pour 105 316
+  valeurs de production : la révision `0006_incident_elargi` l'élargit (avec
+  `performances_historiques.incident`) en `varchar(64)` sur PostgreSQL ;
+  copie représentative sur une base exactement à `head` : 45/45 contrôles
+  OK, code 0 (2026-12-27).
 - 7.2-B4 : bascule sur le VPS.
 - Vérifier que les wheels binaires de psycopg (`psycopg[binary]`) tournent sur
   le CPU SSE2 seulement du VPS ; sinon, psycopg sans `[binary]` et `libpq`

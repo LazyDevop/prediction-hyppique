@@ -31,6 +31,10 @@ SCHEMAS = (SCHEMA_COURSES, SCHEMA_COMPTES, SCHEMA_AUDIT)
 # Schéma de la table alembic_version sur PostgreSQL (version_table_schema
 # d'alembic/env.py).
 SCHEMA_VERSION_POSTGRESQL = "public"
+# Journal de la copie SQLite -> PostgreSQL (story 7.2-B3,
+# app/jobs/migrer_vers_postgresql.py) : créé par l'outil sous
+# `role_proprietaire`, gardé comme preuve, hors des modèles et d'Alembic.
+SCHEMA_JOURNAL_MIGRATION = "migration_donnees"
 SEARCH_PATH_POSTGRESQL = f"{SCHEMA_COURSES},public"
 # Fuseau de session PostgreSQL : un `timestamptz` lu ou casté en texte par du
 # SQL brut l'est en UTC, quel que soit le réglage du serveur.
@@ -198,11 +202,15 @@ def metadonnees_cibles(metadata: MetaData, engine_ou_url) -> MetaData:
     return copie
 
 
-def inclure_nom(nom, type_, _parents) -> bool:
+def inclure_nom(nom, type_, parents) -> bool:
     """PostgreSQL : seuls les schémas de l'application sont comparés (pas
-    `public`, où vit alembic_version, ni les schémas système)."""
+    `public`, où vit alembic_version, ni les schémas système). Le journal de
+    la copie depuis SQLite (`migration_donnees`, story 7.2-B3) n'est pas un
+    modèle : jamais comparé, jamais supprimé par un autogenerate."""
     if type_ == "schema":
-        return nom in SCHEMAS
+        return nom in SCHEMAS and nom != SCHEMA_JOURNAL_MIGRATION
+    if (parents or {}).get("schema_name") == SCHEMA_JOURNAL_MIGRATION:
+        return False
     return True
 
 
