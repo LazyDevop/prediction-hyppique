@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import Callable, List, Optional, Set, Tuple
 
 from app.data import pmu_client
-from app.data.base_donnees import maintenant_utc
+from app.data.base_donnees import jour_paris, maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import Repository
 
@@ -94,8 +94,11 @@ def prendre_instantanes(
     horloge = horloge or (lambda: maintenant)
     bilan = Bilan()
     dues: List[Tuple[datetime, object, int]] = []
-    # La veille aussi : une course juste après minuit ouvre ses cibles la veille au soir.
-    jours = sorted({maintenant.date() - timedelta(days=1), maintenant.date()})
+    # Veille, jour et lendemain de Paris : une course juste après minuit à
+    # Paris (datée du lendemain) ouvre ses cibles H-60/H-45 avant minuit ; la
+    # veille couvre une course tardive dont les cibles courent encore.
+    aujourd_hui = jour_paris(maintenant)
+    jours = sorted({aujourd_hui - timedelta(days=1), aujourd_hui, aujourd_hui + timedelta(days=1)})
     for jour in jours:
         for course in repository.list_courses_for_date(jour):
             if (course.source != "pmu" or course.heure_depart is None
@@ -173,9 +176,9 @@ def boucle(repository: Repository, passages: Optional[int] = None, horloge: Call
             attendre(POLL_SECONDS)
             continue
         maintenant = horloge()
-        if maintenant.date() != jour:
+        if jour_paris(maintenant) != jour:
             manques_signales.clear()
-            jour = maintenant.date()
+            jour = jour_paris(maintenant)
         try:
             prendre_instantanes(repository, maintenant, manques_signales, horloge=horloge)
         except Exception:

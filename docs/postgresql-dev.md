@@ -22,6 +22,7 @@ viennent avec la story 7.2-B2, la bascule avec 7.2-B4. La copie des données
 | Instants (`InstantUTC`, story 7.2-C) | `DATETIME`, texte UTC naïf inchangé | `timestamptz`, session en `timezone=UTC` ; lus en UTC conscient sur les deux |
 | Révision `0004_instants_timestamptz` | ne fait rien | huit colonnes `timestamp` → `timestamptz` (`AT TIME ZONE 'UTC'`) |
 | Révision `0005_proprietaire_force_rls` | ne fait rien | RLS sur `cotes_instantanees`, RLS forcée sur les pronostics et les instantanés, propriétaire limité à SELECT et INSERT |
+| Révision `0007_quarantaine_historique` | crée `performances_historiques_quarantaine` | idem, à `role_proprietaire` ; SELECT pour les cinq rôles, INSERT pour `role_ingestion` seul, ni UPDATE ni DELETE |
 | Migration (`alembic/env.py`) | inchangée | `SET ROLE role_proprietaire` avant toute révision, sinon refus |
 | Garde des comptes (`verifier_compte_service`) | rien | au démarrage de chaque service et job, et de l'api avant uvicorn |
 | Démarrage de l'api | `DATABASE_URL` seule | migre avec `DATABASE_URL_MIGRATION` (exigée, différente), sert avec `DATABASE_URL` |

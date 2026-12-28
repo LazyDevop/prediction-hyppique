@@ -51,7 +51,9 @@ refusé.
    - pas de table `alembic_version`, ou révision inconnue du code (0001 à
      `head` acceptées) ;
    - une table ou une colonne qui manque ou qui est en trop par rapport aux
-     modèles (le message nomme table et colonne) ;
+     modèles (le message nomme table et colonne) ; une source d'avant la
+     révision 0007 est donc refusée (`performances_historiques_quarantaine`
+     absente) : la mettre à `head` d'abord (voir « Ordre de la bascule ») ;
    - avant la première écriture : une valeur que PostgreSQL rejetterait
      (texte plus long que la colonne `varchar(n)` de la cible, caractère
      NUL), nommée par table, colonne et nombre de lignes, jamais par valeur ;
@@ -76,7 +78,9 @@ refusé.
    différente) ; journal incomplet (une table sans sa ligne) ; lignes
    écrites hors de l'outil (compte de la table ≠ lignes du journal).
 3. **Copie**, dans l'ordre des clés étrangères : `courses`, `chevaux`,
-   `participations`, `performances_historiques`, `cotes_instantanees`, puis
+   `participations`, `performances_historiques`,
+   `performances_historiques_quarantaine` (révision 0007, mêmes contrôles que
+   les autres tables), `cotes_instantanees`, puis
    `prediction_runs` avec `prediction_chevaux`. Lots ordonnés par id
    (`--taille-lot`, 20 000 par défaut, 100 000 au plus). Pour les
    pronostics, un lot est une plage d'id de runs, écrite avec **toutes** les
@@ -184,9 +188,109 @@ ECHEC courses.empreinte : source 449d14cf… / cible 0b7e21aa…, premier écart
 | `<table>.sequence` | la prochaine valeur dépasse `max(id)` |
 | `source.empreinte_inchangee` | SHA-256 du fichier source identique avant et après |
 
+## Ordre de la bascule (7.2-B4)
+
+Jour de course = date civile à Paris (correctif du 2026-12-26) : l'historique
+écrit pendant que l'ingestion tournait dans un conteneur en UTC est daté de
+la veille, et doit être corrigé **dans SQLite, avant la copie**. Dans
+l'ordre :
+
+1. Arrêter tous les écrivains SQLite (api, scheduler, cotes, pronostics).
+2. Mettre la base SQLite à `head` (démarrage de l'api avec la nouvelle image,
+   `--sans-serveur`, ou `alembic upgrade head`) : la révision
+   `0007_quarantaine_historique` crée la table de quarantaine.
+3. Simuler la correction, lire le rapport (comptes, répartition par année,
+   exemples), puis l'appliquer :
+
+   ```sh
+   DATABASE_URL=sqlite:////chemin/hippique.db python -m app.jobs.corriger_dates_historique
+   DATABASE_URL=sqlite:////chemin/hippique.db python -m app.jobs.corriger_dates_historique --appliquer
+   ```
+
+   La correction tourne **sur SQLite, avant la copie B3**, écrivains arrêtés
+   (elle prend en plus le verrou d'écriture de SQLite pendant toute
+   l'opération). Une ligne n'est « décalée » que si la même course existe le
+   lendemain (même cheval, même hippodrome, même discipline — connue des
+   deux côtés, une discipline absente ne prouve rien —, même distance quand
+   les deux sont connues) et aucune ce jour-là. Elle est alors :
+   - **doublon** s'il y a exactement une ligne jumelle le lendemain, de même
+     discipline et distance, et non décalée elle-même : la ligne datée de la
+     veille part en quarantaine (`performances_historiques_quarantaine`,
+     `id_conservee` = la jumelle). Un rang ou un nombre de partants différent
+     n'empêche pas la quarantaine, il est seulement compté dans le rapport ;
+   - **à redater** s'il n'y a aucune jumelle : `date_course` + 1 jour ;
+   - **conflit** sinon (course du lendemain ou jumelle d'un autre contenu,
+     discipline absente, plusieurs jumelles, chaîne J/J+1/J+2 : toutes ses
+     lignes) : comptée, citée en exemple avec son motif, laissée telle
+     quelle.
+
+   Le rapport donne les comptes, la répartition par année et jusqu'à 5
+   exemples par catégorie (doublons, doublons avec écart de rang ou de
+   partants, à redater, conflits par motif, invérifiables), répartis sur les
+   années.
+
+   `--appliquer` écrit d'abord une **sauvegarde dédiée**
+   `hippique.db.avant-correction-dates-<horodatage UTC>.bak` à côté de la
+   base (API backup de SQLite) : aucune rotation, aucune autre sauvegarde
+   supprimée ; refus avant toute écriture si le disque n'a pas 1,2 × la
+   taille de la base (+ WAL) de libre. Le chemin de la sauvegarde est
+   journalisé, que la correction réussisse ou échoue. Puis la correction se
+   fait en une transaction, vérifiée avant validation (historique +
+   quarantaine = total d'avant, quarantaine augmentée exactement des
+   doublons, lignes correctes augmentées exactement des redatées,
+   invérifiables et conflits inchangés, aucun décalage prouvé restant, la
+   ligne gardée de chaque doublon de cette correction existe) ; sinon tout
+   est annulé, le rapport de l'analyse est affiché et le journal dit « base
+   inchangée (transaction annulée) », avec « sauvegarde conservée :
+   <chemin> » si la sauvegarde avait été écrite. Base SQLite verrouillée
+   (« database is locked ») : arrêter les écrivains puis relancer. Une relance ne trouve plus
+   rien et n'écrit rien (ni correction ni sauvegarde). Les lignes
+   invérifiables (aucune course du cheval à cet hippodrome ni ce jour-là ni
+   le lendemain) et les conflits restent tels quels : les redater ou les
+   redemander est une décision à part.
+
+   Codes de sortie : **0** simulation faite, correction validée ou rien à
+   corriger ; **1** correction refusée ou en échec (vérification, disque,
+   SQLite, sauvegarde déjà présente…) : base inchangée, transaction
+   annulée ; **3** base pas à `head`, ou (PostgreSQL) compte refusé par la
+   garde des comptes (dès la simulation) ou compte sans `role_ingestion`.
+
+   Chemin PostgreSQL : le même job fonctionne sur une base déjà migrée
+   (connexion avec un compte membre de `role_ingestion`, jamais un
+   superutilisateur ni le propriétaire ; transaction `SERIALIZABLE`, pas de
+   sauvegarde par le job : faire un `pg_dump` avant, ce que rappelle un
+   avertissement dans le journal et le rapport ; un échec de sérialisation
+   se relance). Il n'est pas le chemin
+   prévu de la bascule, seulement un recours si une base a été copiée sans
+   correction.
+4. Faire la copie consolidée (ci-dessus).
+5. Lancer la copie vers PostgreSQL (ci-dessous) et la procédure de
+   validation.
+
+Sur une copie neuve de la copie représentative (2026-12-27, 827 170 lignes
+d'historique, règle durcie : même discipline et même distance) : 29 809
+décalages prouvés, dont 24 229 doublons mis en quarantaine (6 170 avec un
+rang ou un nombre de partants différent du jumeau, information seule) et
+5 580 lignes redatées ; 2 conflits laissés tels quels (course du lendemain
+de distance différente, LYON-PARILLY 2026-06-21) ; 37 599 invérifiables.
+Simulation 45 s, application 98 s, relance 42 s. Après correction : 802 941
+lignes d'historique + 24 229 en quarantaine = 827 170, correctes 759 760 →
+765 340 (+ 5 580), relance à 0 décalage à corriger (les 2 conflits restent
+comptés) et aucune nouvelle sauvegarde. Sauvegarde dédiée unique à côté de
+la base, aucune autre supprimée. Des 26 409 paires « même cheval, même
+hippodrome, jours J et J+1 » d'avant, 2 180 restent : 2 173 dont la ligne
+du jour J est invérifiable (aucune course connue ce jour-là ni le
+lendemain), 5 dont la ligne du jour J a sa course ce jour-là, et les 2
+conflits. Rejoué sur une nouvelle copie neuve après la deuxième revue
+(discipline exigée des deux côtés, chaîne entière en conflit, exemples par
+catégorie) : comptes identiques (ces règles ne font changer de catégorie
+aucune ligne réelle), simulation 49 s, application 94 s, relance
+41 s, une seule sauvegarde dédiée.
+
 ## Procédure de validation
 
-1. Lancer la copie ; exiger N/N contrôles OK (45 aujourd'hui) et le code
+1. Lancer la copie ; exiger N/N contrôles OK (50 depuis la table de
+   quarantaine de la révision 0007, 45 avant) et le code
    0, aucune ligne `ECHEC`.
 2. Relancer `--verifier` séparément ; exiger le code 0.
 3. Comparer les comptes du rapport à ceux de la copie SQLite
@@ -287,10 +391,39 @@ aucune modification à la main) : copie d'une traite, sans interruption.
   de la source inchangée.
 - Base supprimée après chaque mesure (même raison que plus haut).
 
+**Base à `head` (`0007_quarantaine_historique`), historique corrigé,
+2026-12-27** (`hippique_dates_paris`, provisionnée par le script, migrée par
+`migration_user`) : source = copie de travail de la copie représentative,
+mise à `head` puis corrigée par `corriger_dates_historique --appliquer`
+(`sha256:a8102c17…9283d6`, 1 902 772 224 octets).
+
+- `performances_historiques` 802 939 lignes, `performances_historiques_quarantaine`
+  24 231 lignes (copiée en 0,8 s) ; **50/50 contrôles OK, code 0, 387 s au
+  total** ; `--verifier` seul **50/50 OK**, code 0, 180 s.
+- Empreinte de la source identique avant et après ; base supprimée ensuite.
+
+**Même essai après la revue (règle durcie, sauvegarde dédiée), 2026-12-27**
+(`hippique_dates_paris_v2`, provisionnée par le script, migrée par
+`migration_user`) : source = copie neuve de la copie représentative, mise à
+`head` puis corrigée (`sha256:ef4759a0…fba8c2b`, 1 902 772 224 octets).
+
+- `performances_historiques` 802 941 lignes, `performances_historiques_quarantaine`
+  24 229 lignes ; **50/50 contrôles OK, code 0, 360 s au total** ;
+  `--verifier` seul **50/50 OK**, code 0, 190 s.
+- Empreinte de la source identique avant et après ; base supprimée ensuite.
+
+**Même essai après la deuxième revue, 2026-12-27** (`hippique_dates_paris_v3`,
+même procédure, nouvelle copie neuve corrigée, `sha256:682b080f…`) :
+802 941 + 24 229 lignes ; **50/50 contrôles OK, code 0, 371 s** ;
+`--verifier` seul **50/50**, code 0, 194 s ; `alembic check` sans
+différence ; empreinte de la source inchangée ; base supprimée ensuite.
+
 Gabarit pour la copie sur la vraie cible :
 
 | Date | Source (empreinte, taille) | Cible (hôte/base) | Révision | Durée copie | Durée contrôles | Contrôles OK | Code |
 |---|---|---|---|---|---|---|---|
 | 2026-12-27 (essai) | `sha256:1260f221…e2e51e`, 1 899 941 888 o | pg-test-p4 / hippique_b3_head | 0006_incident_elargi | 170 s | 190 s | 45/45 | 0 |
 | 2026-12-27 (essai, après revue) | idem | pg-test-p4 / hippique_b3_head | 0006_incident_elargi | ~170 s | ~185 s | 45/45 | 0 |
-| | | | | | | /45 | |
+| 2026-12-27 (essai, historique corrigé) | `sha256:a8102c17…9283d6`, 1 902 772 224 o | pg-test-p4 / hippique_dates_paris | 0007_quarantaine_historique | ~200 s | ~185 s | 50/50 | 0 |
+| 2026-12-27 (essai, historique corrigé, après revue) | `sha256:ef4759a0…fba8c2b`, 1 902 772 224 o | pg-test-p4 / hippique_dates_paris_v2 | 0007_quarantaine_historique | ~170 s | ~190 s | 50/50 | 0 |
+| | | | | | | /50 | |

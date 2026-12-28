@@ -23,6 +23,7 @@ service ou par `migration_user` (l'api migre à son démarrage) : un seul
 Copie : par lots ordonnés par id (`--taille-lot`, au plus 100 000), lus à travers
 les modèles SQLAlchemy (instants UTC conscients, booléens, dates) et écrits par
 `COPY`. Ordre : courses, chevaux, participations, performances_historiques,
+performances_historiques_quarantaine (révision 0007, mêmes contrôles),
 cotes_instantanees, puis prediction_runs avec prediction_chevaux : un lot de
 runs et toutes leurs lignes de chevaux tiennent dans une même transaction (le
 scellement de 0003 refuse un cheval ajouté à un run déjà validé). Chaque lot et
@@ -87,12 +88,14 @@ TAILLE_LOT_MAX = 100_000
 
 # Ordre d'import (clés étrangères) ; les deux dernières sont copiées ensemble.
 ORDRE: Tuple[str, ...] = (
-    "courses", "chevaux", "participations", "performances_historiques", "cotes_instantanees",
-    "prediction_runs", "prediction_chevaux",
+    "courses", "chevaux", "participations", "performances_historiques", "performances_historiques_quarantaine",
+    "cotes_instantanees", "prediction_runs", "prediction_chevaux",
 )
 TABLES: Dict[str, Table] = {nom: Base.metadata.tables[f"{SCHEMA_COURSES}.{nom}"] for nom in ORDRE}
 RUNS = "prediction_runs"
 CHEVAUX = "prediction_chevaux"
+# Tables copiées une à une, avant les pronostics (copiés ensemble).
+TABLES_SIMPLES: Tuple[str, ...] = tuple(n for n in ORDRE if n not in (RUNS, CHEVAUX))
 
 TABLE_JOURNAL = "journal_import"
 JOURNAL = f"{SCHEMA_JOURNAL_MIGRATION}.{TABLE_JOURNAL}"
@@ -851,7 +854,7 @@ def migrer(source: Path, url: str, taille_lot: int = TAILLE_LOT_DEFAUT, verifier
             if a_copier:
                 if journal is None:
                     journal = creer_journal(cible, empreinte)
-                for nom in ORDRE[:5]:
+                for nom in TABLES_SIMPLES:
                     copier_table(cs, cible, journal[nom], taille_lot, apres_lot)
                 copier_pronostics(cs, cible, journal[RUNS], journal[CHEVAUX], taille_lot, apres_lot)
             else:

@@ -8,6 +8,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
+from app.data.base_donnees import jour_paris
 from app.data.repository import Repository
 from app.engine.evaluation import agreger, comparer, evaluer_course
 
@@ -27,10 +28,12 @@ def dashboard_data(variante: Literal["live", "rejeu", "app"] = "live", jour: Opt
     app = evaluations if variante == "app" else _evaluations("app")
     auto = evaluations if variante == "live" else _evaluations("live")
     disciplines = sorted({e.discipline for e in evaluations})
+    # Sans `jour` : le jour de course de Paris, calculé une fois.
+    jour = jour or jour_paris()
     return {
         "variante": variante,
-        "suivi": repository.suivi_du_jour(jour or date.today()),
-        "pronostics_du_jour": repository.pronostics_du_jour(jour or date.today(), variante),
+        "suivi": repository.suivi_du_jour(jour),
+        "pronostics_du_jour": repository.pronostics_du_jour(jour, variante),
         "global": asdict(agreger(evaluations)),
         "par_discipline": {d: asdict(agreger([e for e in evaluations if e.discipline == d])) for d in disciplines},
         "par_qualite": {

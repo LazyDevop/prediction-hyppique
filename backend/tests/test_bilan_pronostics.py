@@ -134,7 +134,9 @@ def test_ecrire_si_du(repo, tmp_path):
     instantane(repo, cid, 10, COTES)
     pronostic(repo, cid, "h10", PROBAS)
     lendemain = datetime(2026, 11, 16, 9, 59)
-    assert bp.ecrire_si_du(repo, lendemain, 10, dossier) is None  # avant l'heure
+    # Avant l'heure : rien pour le 15 (seul le rattrapage du 14 peut partir).
+    assert bp.ecrire_si_du(repo, lendemain, 10, dossier) != os.path.join(dossier, "bilan_2026-11-15.md")
+    assert not os.path.exists(os.path.join(dossier, "bilan_2026-11-15.md"))
     assert bp.ecrire_si_du(repo, lendemain.replace(hour=11), 10, dossier) is None  # attend les arrivées
     chemin = bp.ecrire_si_du(repo, lendemain.replace(hour=14), 10, dossier)  # écrit quand même
     assert chemin == os.path.join(dossier, "bilan_2026-11-15.md")
@@ -183,3 +185,63 @@ def test_une_ligne_par_horizon_la_plus_recente(repo):
     pronostic(repo, cid, "h10", PROBAS, version="v2", cree_le=datetime(2026, 11, 15, 11, 5))
     [ligne] = bp.calculer(repo, JOUR, JOUR).lignes["h10"]
     assert ligne.ll_modele == pytest.approx(-math.log(0.5))
+
+
+def test_ecrire_si_du_pas_avant_l_heure_utc_du_jour_de_paris(repo, tmp_path):
+    """23:30 UTC le 15 novembre : à Paris c'est le 16, mais le bilan du 15
+    n'est dû qu'à `heure` UTC le 16 (pas dès minuit à Paris)."""
+    from datetime import timezone
+
+    cid = course(repo, rangs={1: 1})
+    instantane(repo, cid, 10, COTES)
+    pronostic(repo, cid, "h10", PROBAS)
+    du_15 = os.path.join(str(tmp_path), "bilan_2026-11-15.md")
+    soir = datetime(2026, 11, 15, 23, 30, tzinfo=timezone.utc)
+    assert bp.ecrire_si_du(repo, soir, 10, str(tmp_path)) != du_15
+    assert bp.ecrire_si_du(repo, datetime(2026, 11, 16, 9, 59, tzinfo=timezone.utc), 10, str(tmp_path)) != du_15
+    assert not os.path.exists(du_15)
+    chemin = bp.ecrire_si_du(repo, datetime(2026, 11, 16, 10, 0, tzinfo=timezone.utc), 10, str(tmp_path))
+    assert chemin == du_15
+
+
+def _bilan_du_15(repo):
+    cid = course(repo, rangs={1: 1})
+    instantane(repo, cid, 10, COTES)
+    pronostic(repo, cid, "h10", PROBAS)
+
+
+def test_ecrire_si_du_heure_tardive_part_a_l_heure_utc(repo, tmp_path):
+    """Heure 23 : le bilan du 15 part le 16 à 23:00 UTC (un seuil « jour de
+    Paris à 23 h UTC » ne serait jamais atteint : Paris est déjà le 17)."""
+    from datetime import timezone
+
+    _bilan_du_15(repo)
+    du_15 = os.path.join(str(tmp_path), "bilan_2026-11-15.md")
+    assert bp.ecrire_si_du(repo, datetime(2026, 11, 16, 22, 59, tzinfo=timezone.utc), 23, str(tmp_path)) != du_15
+    assert bp.ecrire_si_du(repo, datetime(2026, 11, 16, 23, 0, tzinfo=timezone.utc), 23, str(tmp_path)) == du_15
+
+
+def test_ecrire_si_du_rattrape_pendant_24_h(repo, tmp_path):
+    """PC en veille de 10 h UTC le 16 au 17 à 9:59 UTC : le bilan du 15 est
+    encore écrit au réveil ; à 10 h UTC le 17, c'est celui du 16 qui est dû."""
+    from datetime import timezone
+
+    _bilan_du_15(repo)
+    du_15 = os.path.join(str(tmp_path), "bilan_2026-11-15.md")
+    assert bp.ecrire_si_du(repo, datetime(2026, 11, 17, 9, 59, tzinfo=timezone.utc), 10, str(tmp_path)) == du_15
+
+
+@pytest.mark.parametrize("nuit", [(2026, 3, 29), (2026, 10, 25)])
+def test_ecrire_si_du_nuits_de_changement_d_heure(repo, tmp_path, nuit):
+    """Nuits de changement d'heure : à 23:30 UTC la veille, rien pour la
+    veille du jour de Paris ; à 10 h UTC le jour J, le bilan de J-1 part."""
+    from datetime import date, timedelta, timezone
+
+    jour = date(*nuit)
+    veille = jour - timedelta(days=1)
+    chemin = os.path.join(str(tmp_path), f"bilan_{veille.isoformat()}.md")
+    soir = datetime.combine(veille, datetime.min.time(), tzinfo=timezone.utc).replace(hour=23, minute=30)
+    assert bp.ecrire_si_du(repo, soir, 10, str(tmp_path)) != chemin
+    assert not os.path.exists(chemin)
+    matin = datetime.combine(jour, datetime.min.time(), tzinfo=timezone.utc).replace(hour=10)
+    assert bp.ecrire_si_du(repo, matin, 10, str(tmp_path)) == chemin

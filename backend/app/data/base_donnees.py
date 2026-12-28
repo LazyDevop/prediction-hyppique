@@ -15,8 +15,10 @@ lu en UTC conscient. `maintenant_utc` est l'horloge par défaut des jobs.
 """
 
 import logging
-from datetime import datetime, timezone
+import math
+from datetime import date, datetime, timezone
 from typing import Dict, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import BLANK_SCHEMA, DateTime, MetaData, create_engine, event
 from sqlalchemy.engine import Engine, make_url
@@ -58,6 +60,37 @@ def en_utc(valeur: Optional[datetime]) -> Optional[datetime]:
     if valeur.tzinfo is None:
         return valeur.replace(tzinfo=timezone.utc)
     return valeur.astimezone(timezone.utc)
+
+
+# Jour de course = date civile à Paris (décision du 2026-12-26) : les époques
+# PMU sont des minuits de Paris, et « aujourd'hui » est le jour de Paris, pas
+# le jour UTC (entre 0 h et 1 h ou 2 h à Paris, le jour UTC est encore la
+# veille). Ni l'une ni l'autre aide ne dépend du fuseau du processus.
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def date_paris(epoch_ms) -> Optional[date]:
+    """Date civile à Paris de l'instant `epoch_ms` (millisecondes epoch,
+    comme `dateReunion` du PMU, minuit de Paris). None si absent, pas un
+    nombre (booléen, chaîne...), non fini (NaN, infini) ou hors de la plage
+    des dates."""
+    if isinstance(epoch_ms, bool) or not isinstance(epoch_ms, (int, float)):
+        return None
+    if isinstance(epoch_ms, float) and not math.isfinite(epoch_ms):
+        return None
+    try:
+        return datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).astimezone(PARIS).date()
+    except (OverflowError, OSError, ValueError):
+        # Hors de la plage des dates (valeur aberrante de l'API).
+        return None
+
+
+def jour_paris(instant: Optional[datetime] = None) -> date:
+    """Jour de course de `instant` : sa date civile à Paris. None : maintenant
+    (`maintenant_utc`) ; un instant naïf est lu comme UTC."""
+    if instant is None:
+        instant = maintenant_utc()
+    return en_utc(instant).astimezone(PARIS).date()
 
 
 class InstantUTC(TypeDecorator):

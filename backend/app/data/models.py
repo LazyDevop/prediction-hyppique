@@ -134,6 +134,40 @@ class PerformanceHistorique(Base):
     cheval: Mapped[Cheval] = relationship(back_populates="performances_historiques")
 
 
+class PerformanceHistoriqueQuarantaine(Base):
+    # Lignes de `performances_historiques` écartées par
+    # jobs/corriger_dates_historique.py (révision 0007) : copie, valeur par
+    # valeur, de la ligne d'origine, sans clé étrangère, avant sa suppression
+    # dans la même transaction. Aucune ligne n'est perdue. Jamais modifiée ni
+    # supprimée par le code (PostgreSQL : ni UPDATE ni DELETE accordés, pas
+    # même au propriétaire ; mais role_proprietaire peut se les réaccorder :
+    # garde-fou contre l'erreur, pas une garantie).
+    __tablename__ = "performances_historiques_quarantaine"
+    __table_args__ = {"schema": SCHEMA}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # `id` de la ligne d'origine dans performances_historiques.
+    id_origine: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    cheval_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    participation_id: Mapped[Optional[int]] = mapped_column(Integer)
+    date_course: Mapped[Optional[date]] = mapped_column(Date)
+    hippodrome: Mapped[Optional[str]] = mapped_column(String(128))
+    discipline: Mapped[Optional[str]] = mapped_column(String(32))
+    allocation: Mapped[Optional[float]] = mapped_column(Float)
+    distance: Mapped[Optional[float]] = mapped_column(Float)
+    nb_participants: Mapped[Optional[int]] = mapped_column(Integer)
+    rang: Mapped[Optional[int]] = mapped_column(Integer)
+    rang_impute: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    terrain: Mapped[Optional[str]] = mapped_column(String(64))
+    incident: Mapped[Optional[str]] = mapped_column(INCIDENT)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Ligne gardée à sa place (le jumeau du lendemain), s'il y en a une.
+    id_conservee: Mapped[Optional[int]] = mapped_column(Integer)
+    # Raison de l'écart, par exemple "doublon_decale".
+    motif: Mapped[str] = mapped_column(String(32), nullable=False)
+    ecartee_le: Mapped[datetime] = mapped_column(InstantUTC, nullable=False)
+
+
 class PredictionRun(Base):
     # Un pronostic n'est jamais réécrit : chaque calcul ajoute une ligne, et
     # l'évaluation retient le dernier calculé avant le départ. La variante

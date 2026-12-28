@@ -1,3 +1,21 @@
+/// Décalage horaire explicite en fin d'instant ISO 8601 : `Z`, `±HH:MM`,
+/// `±HHMM` ou `±HH`.
+final RegExp _decalage = RegExp(r'(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$');
+
+/// Instant `heure_depart` en UTC. Refuse (FormatException) une valeur sans
+/// décalage : `DateTime.parse` la lirait dans le fuseau de l'appareil, et
+/// l'heure de départ serait fausse ailleurs qu'en UTC.
+DateTime? _instantUtc(String? valeur) {
+  if (valeur == null) return null;
+  final texte = valeur.trim();
+  // La partie heure seule : la date (2026-01-15) contient aussi des tirets.
+  final separateur = texte.indexOf(RegExp('[Tt ]'));
+  if (separateur < 0 || !_decalage.hasMatch(texte.substring(separateur + 1))) {
+    throw FormatException('heure_depart sans fuseau (Z ou décalage exigé)', valeur);
+  }
+  return DateTime.parse(texte).toUtc();
+}
+
 /// Résumé d'une course du programme (équivalent du schéma backend CourseOut).
 class CourseSummary {
   final int id;
@@ -45,7 +63,7 @@ class CourseSummary {
     return CourseSummary(
       id: json['id'] as int,
       date: DateTime.parse(json['date'] as String),
-      heureDepart: json['heure_depart'] != null ? DateTime.parse(json['heure_depart'] as String) : null,
+      heureDepart: _instantUtc(json['heure_depart'] as String?),
       hippodrome: json['hippodrome'] as String,
       discipline: json['discipline'] as String,
       distance: (json['distance'] as num?)?.toDouble(),
@@ -68,7 +86,9 @@ class CourseSummary {
   Map<String, Object?> toCacheMap() => {
         'id': id,
         'date': date.toIso8601String(),
-        'heure_depart': heureDepart?.toIso8601String(),
+        // Toujours en UTC (suffixe Z) : un DateTime local construit à la
+        // main s'écrirait sans fuseau et serait refusé à la relecture.
+        'heure_depart': heureDepart?.toUtc().toIso8601String(),
         'hippodrome': hippodrome,
         'discipline': discipline,
         'distance': distance,
@@ -88,7 +108,7 @@ class CourseSummary {
     return CourseSummary(
       id: map['id'] as int,
       date: DateTime.parse(map['date'] as String),
-      heureDepart: map['heure_depart'] != null ? DateTime.parse(map['heure_depart'] as String) : null,
+      heureDepart: _instantUtc(map['heure_depart'] as String?),
       hippodrome: map['hippodrome'] as String,
       discipline: map['discipline'] as String,
       distance: (map['distance'] as num?)?.toDouble(),
