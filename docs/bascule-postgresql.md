@@ -8,23 +8,27 @@ Voir aussi : [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md)
 (copie B3, correction des dates), [sauvegarde-postgresql.md](sauvegarde-postgresql.md)
 (sauvegarde B2a), [postgresql-dev.md](postgresql-dev.md) (rôles, provisionnement).
 
-## 1. Préconditions (état au 2026-12-27)
+## 1. Préconditions (état au 2026-12-28)
 
 | # | Précondition | État |
 |---|---|---|
-| P1 | Code 7.2 fusionné dans `main` (7.2-C, B1, B3, correctif des dates, B2a) | **Non** : PR #2 à #6 ouvertes, non fusionnées |
-| P2 | Service `postgres` dans le compose, une `DATABASE_URL` par service, limites mémoire, healthchecks (B2b) | **Fait dans la branche B2b**, non fusionné : `docker-compose.postgresql.yml` ; essai `b2b-essai` : tous les services sains, chacun avec son utilisateur ([postgresql-dev.md](postgresql-dev.md)) |
-| P3 | Arrêt propre des services (SIGTERM) | **Fait dans la branche B2b**, non fusionné : `init: true` partout ; essai : `docker compose stop` en 2,7 s, code 143, aucun 137 |
+| P1 | Code 7.2 fusionné dans `main` (7.2-C, B1, B3, correctif des dates, B2a, B2b) | **Oui** : PR #2 à #7 fusionnées le 2026-12-28 (`main` = `f47932f`) |
+| P2 | Service `postgres` dans le compose, une `DATABASE_URL` par service, limites mémoire, healthchecks (B2b) | **Oui** (`main`) : `docker-compose.postgresql.yml` ; répétition v2 (§2) : tous les services sains, chacun avec son utilisateur, aucune URL SQLite en mode PostgreSQL |
+| P3 | Arrêt propre des services (SIGTERM) | **Oui** (`main`) : `init: true` partout ; répétition v2 : arrêt des écrivains en 1 s, pile complète en 2 s, codes 143, aucun 137 |
 | P4 | Ressources du VPS vérifiées (RAM, disque, version Docker) | **Non** : sortie du script d'audit en lecture seule pas encore reçue |
 | P5 | Fournisseur de stockage objet choisi, identifiants posés, paire de clés `age` générée hors ligne | **Non** |
 | P6 | Sauvegarde et restauration démontrées | Oui (PC) : 36/36 contrôles, RTO 49 à 59 s |
 | P7 | Copie B3 et correction des dates démontrées sur la copie représentative | Oui (PC) : 50/50 contrôles, correction 29 809 décalages |
 | P8 | Répétition complète bout à bout | Oui (PC, ce document §2) |
 | P9 | Nouvelle image déployée d'abord **sur SQLite** (changement séparé, avant la fenêtre) | Non fait ; recommandé (§3, étape 0) |
-| P10 | PostgreSQL non publié sur Internet (Docker contourne ufw) | **Fait dans la branche B2b** : aucun `ports:` sur `postgres` (vérifié par `tests/test_compose.py` et `docker port` à l'essai) ; à recontrôler par `ss -ltn` sur le VPS |
+| P10 | PostgreSQL non publié sur Internet (Docker contourne ufw) | **Oui** (`main`) : aucun `ports:` sur `postgres` (vérifié par `tests/test_compose.py`, même sans Docker, et par `docker port` en répétition v2) ; à recontrôler par `ss -ltn` sur le VPS |
 | P11 | Mode maintenance | **Absent** de l'application : la fenêtre arrête l'api entière (voir §3, étape 2) |
+| P12 | Override du VPS : image nommée pour **`sauvegarde`, `outils` et `provisionnement`** (le VPS démarre en `--no-build`) | **Non** (B4) : répétition v2, ces trois services n'ont que `build:` ; sans image nommée, ils ne démarrent pas sur le VPS |
+| P13 | La boucle de sauvegarde quotidienne ne compte pas comme faite une sauvegarde dont la copie distante a échoué | **Non** : répétition v2, défaut trouvé (§2, « Répétition v2 ») ; correctif court à faire avant la bascule |
 
-## 2. Répétition (PC de développement, 2026-12-27)
+## 2. Répétitions
+
+### Répétition v1 (PC de développement, 2026-12-27, prototype de compose)
 
 Environnement : Windows 11 + Docker Desktop, projet Docker isolé
 `repetition-bascule`, **réseau interne sans Internet** (aucun appel PMU,
@@ -36,7 +40,7 @@ service. Source : copie représentative de la production
 un volume nommé comme `hippique_data`. Copie de référence inchangée après la
 répétition.
 
-### Durées
+#### Durées
 
 | Étape | Durée | Commentaire |
 |---|---|---|
@@ -57,7 +61,7 @@ répétition.
 Estimation sur le VPS (1 vCPU, disque inconnu) : 1,5 à 3 fois plus lent,
 soit **15 à 30 min d'interruption**. Prévoir une fenêtre de **60 min**.
 
-### Volumes et données
+#### Volumes et données
 
 - Lignes après bascule : courses 67 037, chevaux 66 386, participations
   808 897, historique 802 941 + 24 229 en quarantaine (= 827 170), cotes
@@ -73,7 +77,7 @@ soit **15 à 30 min d'interruption**. Prévoir une fenêtre de **60 min**.
   pronostics) ne sont pas rattrapés pour les cotes et les pronostics (données
   datées) ; les courses et résultats le sont par l'ingestion suivante.
 
-### Comportement des services
+#### Comportement des services
 
 - Chaque service se connecte avec son utilisateur (`ingestion_user`,
   `cotes_user`, `pronostics_user`, `api_user`) ; aucun refus de la garde des
@@ -93,7 +97,7 @@ soit **15 à 30 min d'interruption**. Prévoir une fenêtre de **60 min**.
   49 à 54 Mo ; **≈ 1,2 Go pour les conteneurs**, plus Traefik et le système :
   **serré sur 2 Go** (à vérifier sur le VPS, P4).
 
-### Risques relevés
+#### Risques relevés
 
 | Risque | Gravité | Parade |
 |---|---|---|
@@ -104,6 +108,92 @@ soit **15 à 30 min d'interruption**. Prévoir une fenêtre de **60 min**.
 | Port PostgreSQL publié par erreur (Docker contourne ufw) | Haute | aucun `ports:` sur `postgres` en production ; contrôle `ss -ltn` après démarrage |
 | Disque plein pendant la fenêtre | Haute | ≈ 12 Go libres vérifiés avant (P4) ; les outils refusent avant d'écrire |
 | Construction de l'image lente (10 min sur réseau lent) | Faible | image construite et poussée sur le VPS **avant** la fenêtre |
+
+### Répétition v2 (PC de développement, 2026-12-28, fichiers compose de `main`)
+
+Même copie représentative (`sha256:1260f221…`, révision 0001, inchangée
+après la répétition), mais cette fois les **vrais fichiers de `main`**
+(`f47932f`), chargés **dans l'ordre du VPS** :
+`docker-compose.yml:docker-compose.override.yml:docker-compose.postgresql.yml`.
+L'override de répétition imite celui du VPS (commit `7667310`, lu sans être
+intégré) : images nommées, démarrage `--no-build`, journaux bornés,
+`rebuild` dans le profil `rebuild`. Il y ajoute un réseau interne sans
+Internet, aucun port publié et un remote rclone `local` (volume). Projet
+Docker `repetition-v2`, supprimé ensuite (`down -v`, secrets effacés).
+Docker Compose 5.8.1.
+
+#### Durées
+
+| Étape | v2 | v1 | Commentaire |
+|---|---|---|---|
+| Étape 0 : nouvelle image sur SQLite, 0001 → 0007 | 29 s (api saine) | 12 s | lignes des 8 tables inchangées ; boucles saines 8 s après |
+| Étape 1 : `postgres` sain | 6 s | — | `up -d --wait` |
+| Étape 1 : provisionnement par le service `provisionnement` | < 25 s (non chronométré seul) | 5 s | dans le conteneur, `--hors-depot` ; 7 fichiers écrits, les fichiers d'amorçage remplacés |
+| Étape 1 : base vide à `head` (api `--sans-serveur`) | 4 s | — | `alembic_version` = `0007_quarantaine_historique` |
+| **Fenêtre** : arrêt des écrivains | **1 s** | 31 s | codes 143, aucun 137 (P3 levé) |
+| Sauvegarde SQLite finale + `integrity_check` | 71 s | 44 s | `ok` |
+| Correction des dates : simulation (service `outils`) | 19 s | 16 s | 29 809 / 24 229 / 5 580 / 2 / 37 599, comme la référence |
+| Correction des dates : application | 46 s | 38 s | code 0 |
+| Copie consolidée | 48 s | 25 s | |
+| Copie B3 (service `outils`, `migration_user`) | 409 s | 391 s | **50/50**, code 0 |
+| Démarrage progressif (`up -d --wait` api, ingestion, cotes, pronostics) | 28 s | 50 s | api saine en 8 s |
+| **Interruption totale** | **624 s (≈ 10,4 min)** | 596 s | sauvegardes et copies plus lentes ce jour-là (disque du PC) ; arrêt et démarrage plus courts |
+| Sauvegarde B2a (service `sauvegarde`, rattrapage au démarrage) | 79 s | 36 s | 195,7 Mo, 3 033 682 lignes ; voir le défaut ci-dessous |
+| Sauvegarde B2a manuelle (étape 15) | 43 s | — | copie distante vérifiée (SHA-256) en 1,8 s |
+| Restauration dans une instance jetable | RTO 52 s | 59,4 s | **36/36** |
+| Arrêt de toute la pile PostgreSQL | 2 s | — | codes 143 (postgres 0) |
+| Retour arrière vers SQLite (R1, `sauvegarde` comprise) | **9 s** | 38 s | aucun `sauvegarde` orphelin |
+
+#### Contrôles
+
+- Comptes après bascule identiques à v1 : courses 67 037, participations
+  808 897, historique 802 941 + 24 229 en quarantaine, cotes 28 094, runs
+  93 775, lignes de runs 1 142 314 ; base PostgreSQL 1 847 Mo.
+- Chaque service n'a que son URL : `api_user`, `ingestion_user`,
+  `cotes_user`, `pronostics_user`, `sauvegarde_user` ; aucune URL SQLite dans
+  l'environnement d'un service en mode PostgreSQL ; `docker port` vide pour
+  les six conteneurs.
+- Tous les services `healthy` (healthchecks `/health` et battement).
+- **47 réponses de l'api identiques octet pour octet** entre SQLite et
+  PostgreSQL (31 × 200, 15 × 404 identiques des deux côtés, 401 sans secret).
+- Tableau de bord plus lent sur PostgreSQL : 8,4 à 13,1 s contre 4,2 à
+  10,5 s (+26 à +88 %). Non bloquant (outil interne).
+- Mémoire : postgres 464 Mo, pronostics 327 Mo, api 160 Mo, ingestion 63 Mo,
+  cotes 54 Mo, sauvegarde **195 Mo pendant `pg_dump | age`** (limite 256 Mo,
+  76 %), 43 Mo au repos ; ≈ 1,26 Go au total. Aucun OOM.
+- Écritures après bascule (`ingestion_user`, puis `POST /pronostics` 201 par
+  `api_user`) : 8 lignes, toutes repérées par `id > point de bascule` et
+  exportées en CSV ; aucune modification (`n_tup_upd`, `n_tup_del` = 0) ;
+  absentes de SQLite après le retour.
+
+#### Constats nouveaux
+
+1. **Override du VPS (P12).** `sauvegarde`, `outils` et `provisionnement`
+   n'ont que `build:`. Le VPS démarre en `--no-build` et n'a pas les
+   sources : l'override doit leur nommer une image (backend pour `outils` et
+   `provisionnement`, image de `Dockerfile.sauvegarde` pour `sauvegarde`),
+   chargée sur le VPS avec l'image backend.
+2. **`docker compose run` n'accepte pas `--no-build`** (Compose 5.8.1) :
+   le runbook ne l'utilise pas ; une image nommée suffit à ne rien
+   construire.
+3. **Défaut de la boucle de sauvegarde (P13).** Le job B2a écrit le
+   manifeste local **avant** la copie distante. La boucle
+   (`sauvegarde_quotidienne`) déduit « réussie aujourd'hui » de ce manifeste.
+   Après un échec de la copie distante, le nouvel essai horaire n'existe
+   qu'en mémoire : si le conteneur redémarre, la sauvegarde du jour passe
+   pour faite et la copie hors serveur attend le lendemain (vu en
+   répétition : remote mal monté, échec, redémarrage, « dernière réussite
+   locale : 2026-12-28 », aucun nouvel essai). Les données restent sur le
+   VPS. Correctif : ne compter comme réussie qu'une sauvegarde dont la
+   copie distante est vérifiée (marqueur écrit par le job, ou manifeste
+   distant).
+4. **Mémoire de `sauvegarde`** : 76 % de sa limite pendant le dump. La base
+   va grossir : relever le pic sur le VPS ; passer à 384 Mo si le pic
+   dépasse 85 %.
+5. L'échec de la copie distante a été bien traité : copie locale gardée,
+   aucune rétention appliquée, conteneur toujours `healthy` (un échec de
+   sauvegarde ne se voit que dans les journaux : pas d'alerte, déjà noté
+   en deferred-work).
 
 ## 3. Runbook détaillé
 
@@ -118,8 +208,8 @@ DC_SQLITE="env COMPOSE_FILE=$SQLITE docker compose"
 DC="env COMPOSE_FILE=$PG docker compose"
 ```
 
-L'override du VPS doit aussi nommer l'image du service `sauvegarde`
-(`--no-build`) : à faire en B4. Secrets : `secrets/postgresql/*.env` et
+L'override du VPS doit aussi nommer l'image des services `sauvegarde`,
+`outils` et `provisionnement` (`--no-build`, P12) : à faire en B4. Secrets : `secrets/postgresql/*.env` et
 `secrets/sauvegarde/` ([postgresql-dev.md](postgresql-dev.md), « Compose en
 mode PostgreSQL »). Chaque étape a un critère de sortie ; un critère non
 atteint = **arrêt et retour arrière** (§5). Noter l'heure de chaque étape.
@@ -208,9 +298,14 @@ réunion).**
 
 ### Avant la bascule (toutes cochées, sinon NO-GO)
 
-- [ ] PR #2 à #6 fusionnées ; B2b (compose, URLs par service, `init: true`,
-      limites mémoire, healthchecks, aucun port PostgreSQL publié) fusionné.
-- [ ] Image construite depuis `main`, présente sur le VPS, étiquetée par commit.
+- [x] PR #2 à #7 fusionnées (2026-12-28, `main` = `f47932f`) ; B2b
+      (compose, URLs par service, `init: true`, limites mémoire,
+      healthchecks, aucun port PostgreSQL publié) compris.
+- [ ] Correctif P13 fusionné (sauvegarde réussie = copie distante vérifiée).
+- [ ] Images backend **et** sauvegarde construites depuis `main`, présentes
+      sur le VPS, étiquetées par commit ; override du VPS nommant l'image de
+      `sauvegarde`, `outils` et `provisionnement` (P12) ; `docker compose
+      config -q` valide dans les deux modes sur le VPS.
 - [ ] Étape 0 faite depuis au moins un jour de courses complet, sans anomalie.
 - [ ] Audit VPS en lecture seule reçu : RAM libre ≥ 1,3 Go services arrêtés,
       disque libre ≥ 12 Go, Docker et compose à jour.
@@ -307,27 +402,42 @@ jour), puis à J+1 après le premier jour de courses complet.
 présentes et une restauration 36/36 ; bilans quotidiens cohérents avec ceux
 d'avant la bascule.
 
-## 7. Recommandation (2026-12-27)
+## 7. Recommandation (2026-12-28)
 
-**NO-GO aujourd'hui.** La bascule elle-même est prête techniquement. La
-répétition l'a menée de bout en bout sans écart de données (50/50 contrôles,
-47 réponses de l'api identiques, sauvegarde et restauration 36/36, retour
-arrière en 38 s). Mais six préconditions bloquantes manquent :
+**NO-GO aujourd'hui, mais les blocages techniques du code sont levés.**
 
-1. **P1** : le code n'est pas dans `main` (PR #2 à #6).
-2. **P2/P3/P10** : B2b est fait dans sa branche (compose PostgreSQL, URLs
-   par service, `init: true`, limites mémoire, aucun port publié, essai
-   `b2b-essai` réussi) mais pas encore fusionné ; l'override du VPS doit
-   encore nommer l'image `sauvegarde`.
-3. **P4** : ressources du VPS inconnues ; 1,2 Go mesuré pour les conteneurs
-   sur 2 Go au total.
-4. **P5** : pas de copie hors VPS possible tant que le fournisseur n'est pas
-   choisi. Basculer sans sauvegarde distante revient à garder un seul
-   exemplaire des données sur le VPS.
-5. **P9** : nouvelle image pas encore éprouvée en production sur SQLite.
-6. Outil de rejeu du delta PostgreSQL → SQLite absent : le retour arrière
-   R2 perdrait les pronostics et instantanés écrits après bascule. Acceptable
-   si le propriétaire l'accepte par écrit ; sinon, à écrire avant.
+La répétition v2, faite avec les vrais fichiers compose de `main` dans
+l'ordre du VPS, a mené la bascule de bout en bout sans écart de données :
 
-Passage à **GO** quand 1 à 5 sont levés, le point 6 tranché, et la
-répétition rejouée sur une copie de production fraîche.
+- copie B3 : 50/50 contrôles ;
+- api : 47 réponses identiques octet pour octet entre SQLite et PostgreSQL ;
+- chaque service connecté avec son propre utilisateur, aucun port publié ;
+- sauvegarde chiffrée avec copie distante vérifiée, restauration 36/36 en
+  52 s ;
+- arrêt des écrivains en 1 s (31 s en v1) ; retour vers SQLite en 9 s ;
+- interruption totale : 10,4 min sur le PC, soit **15 à 30 min estimées
+  sur le VPS**, dans une fenêtre réservée de 60 min.
+
+P1, P2, P3 et P10 sont levés. Restent six points avant d'ouvrir la fenêtre :
+
+1. **P4** : audit du VPS en lecture seule à recevoir (RAM, disque ≥ 12 Go,
+   version de Compose ≥ 2.24.4). 1,26 Go mesurés pour les conteneurs, sur
+   2 Go au total : serré.
+2. **P5** : fournisseur de stockage choisi et clés `age` générées hors ligne.
+   Sans copie distante, toutes les données restent sur un seul serveur.
+3. **P9** : étape 0 en production (nouvelle image sur SQLite), au moins un
+   jour de courses complet avant la fenêtre.
+4. **P12** : override du VPS complété (images de `sauvegarde`, `outils`,
+   `provisionnement`) et images chargées sur le VPS.
+5. **P13** : correctif de la boucle de sauvegarde (une sauvegarde ne compte
+   comme faite que si la copie distante est vérifiée). Court, mais à faire
+   avant : sinon un redémarrage après un échec de copie distante laisse le
+   jour sans copie hors serveur.
+6. **Delta du retour arrière R2** : écrire l'outil de rejeu PostgreSQL →
+   SQLite, ou accepter par écrit de perdre, en cas de retour, les
+   pronostics et instantanés de cotes écrits après la bascule.
+
+Passage à **GO** quand 1 à 5 sont levés, le point 6 tranché, la répétition
+rejouée sur une copie de production fraîche (comptes de la correction des
+dates relevés comme référence), et l'autorisation écrite du propriétaire
+donnée pour la fenêtre.

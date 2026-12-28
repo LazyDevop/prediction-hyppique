@@ -570,3 +570,13 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
   summary: "One URL per service" depends on the shared `.env` holding no `DATABASE_URL*`; only documentation enforces it. Make the start-up account guard refuse any `DATABASE_URL_*` other than the service's own in PostgreSQL mode.
   evidence: Every app service still loads `.env` in the overlay; review loop 1 of 7.2-B2b.
+
+## Deferred from: cutover rehearsal v2 (docs/bascule-postgresql.md, 2026-12-28)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Before the cutover (P13), the daily backup loop must count a day as done only when the remote copy is verified. The B2a job writes the local manifest before the remote copy, `sauvegarde_quotidienne` reads "done today" from it, and the hourly retry lives in memory only: after a remote-copy failure and a restart, the day stays without an off-host copy until the next day.
+  evidence: Rehearsal v2: remote copy failed (rclone `mkdir /distant: permission denied`), the service restarted, logged "dernière réussite locale : 2026-12-28" and did not retry.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: The VPS override must name an image for `outils` and `provisionnement` too (not only `sauvegarde`): all three have `build:` only and the VPS starts with `--no-build` and has no sources (P12, B4).
+  evidence: Rehearsal v2, `docker compose --profile outils config` with an override mimicking commit 7667310.
