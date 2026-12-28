@@ -406,6 +406,12 @@
 - source_spec: none
   summary: Story 7.2-B3 — one-off job `migrer_vers_postgresql`: copy the SQLite data into PostgreSQL at head, identical row counts per table, sequences reset, SQLite kept read-only until the owner validates.
   evidence: Split from 7.2-B on 2026-12-26 (owner decision); needs the table-owner model of 7.2-B1 (owner policies SELECT and INSERT under FORCE RLS) to copy forecasts.
+  resolved: Done in 7.2-B3 (spec-7-2b3-migration-donnees.md) — `backend/app/jobs/migrer_vers_postgresql.py`, journal `migration_donnees.journal_import`, procedure in `docs/migration-sqlite-postgresql.md`. The `participations.incident` length blocker (entry below) is resolved by revision `0006_incident_elargi` (`varchar(64)` on PostgreSQL); a representative run on a target exactly at head (`hippique_b3_head`, 2026-12-27) gave 45/45 checks OK, exit 0. An earlier run with the column widened by hand had already proved copy + kill + resume (45/45).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
+  summary: BLOCKER for 7.2-B4 — `participations.incident` is `VARCHAR(16)` but production holds 105,316 longer values (`DISQUALIFIE_POUR_ALLURE_IRREGULIERE` 35 chars, `DISQUALIFIE_POTEAU_GALOP` 24). SQLite ignores the length, PostgreSQL rejects it, so `migrer_vers_postgresql` refuses the real data before any write (exit 2). Needs a model change and an Alembic revision widening the column (e.g. `VARCHAR(64)`), or a decision to map these raw statuses to short codes in SQLite first. Owner decision ("Ask First" in the spec).
+  resolved: Owner decision of 2026-12-27 — revision `0006_incident_elargi` widens `incident` to `varchar(64)` in `participations` and `performances_historiques` on PostgreSQL (SQLite unchanged). Representative run on a target exactly at head (`hippique_b3_head`, 2026-12-27): 45/45 checks OK, exit 0, long codes copied as-is (105,139 + 177); ingestion of the 35-character code covered by a PostgreSQL test.
+  evidence: Pre-copy value check of 7.2-B3 on the representative copy (2026-12-27); `repository.save_partants`/`update_resultats` store `partant.incident` raw, unlike `performances_historiques.incident` (one-letter codes).
 
 - source_spec: none
   summary: Story 7.2-B4 — production cutover on the VPS: read-only audit and RAM measurement first, then single-writer switch (stop SQLite writers, migrate, verify counts, start services on PostgreSQL), with a written rollback to the kept SQLite file.
@@ -430,3 +436,23 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b1-utilisateurs-login.md`
   summary: Provisioning checks the memberships each provisioned user holds, but not who else is a member of `role_proprietaire` or of the application roles; a role added there by hand goes unnoticed until one of its services starts (and never, for an admin-only login). Report unexpected members on each provisioning run.
   evidence: Blind review of 7.2-B1 (2026-12-26).
+
+- source_spec: none
+  summary: Story 7.2-B2b — `postgres` service in docker-compose (internal network, no published port, healthcheck, memory limits) with one DATABASE_URL per service (LOGIN users from 7.2-B1), APP_ENV=production on every service, and scheduling of the 7.2-B2a backup job.
+  evidence: Split from 7.2-B2 on 2026-12-27 (owner decision, Phase 9): the encrypted backup and tested restore (B2a) ship first; the compose service is an independent deliverable.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
+  summary: The import journal `migration_donnees.journal_import` has no end of life: it stays in the production database and in the 7.2-B2a dumps. Decide to archive or drop it once the owner has validated the switch (7.2-B4); dropping it is "Ask First" in the spec.
+  evidence: Review of 7.2-B3 (2026-12-27); the journal is kept as evidence by design and excluded from Alembic.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
+  summary: The `<table>.structure` check does not compare column types, lengths or nullability, nor RLS, FORCE RLS, policies or the seal trigger: a target at the head revision but altered by hand passes (seen with the hand-widened run). The 7.2-B2a restore checks should cover this, and the copy tool may reuse them.
+  evidence: Review of 7.2-B3 (2026-12-27); `controles_structure` checks indexes, unique, check and foreign-key constraints and their validation only.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
+  summary: Writer exclusion (service users and other `migration_user` sessions) is checked only at startup. 7.2-B4 must guarantee that no service connects during the copy (REVOKE CONNECT, or services stopped and not restarted), or the tool must re-check before each batch.
+  evidence: Review of 7.2-B3 (2026-12-27); `verifier_cible` runs once per pass.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
+  summary: `verifier_valeurs` only checks text length and NUL characters. Other SQLite type-affinity surprises (text stored in an Integer or Float column, an integer beyond int4, an unreadable date) would fail mid-copy with exit 1 instead of a refusal before any write.
+  evidence: Review of 7.2-B3 (2026-12-27); none seen on the representative copy (45/45 at head).

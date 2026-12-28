@@ -679,6 +679,62 @@ def test_0005_downgrade_retire_la_rls_forcee(url, proprietaire, course):
     assert migration.revision_a_jour(proprietaire)
 
 
+def _longueurs_incident(engine) -> dict:
+    with engine.connect() as connexion:
+        return dict(connexion.execute(text(
+            "SELECT table_name, character_maximum_length FROM information_schema.columns "
+            "WHERE table_schema = 'courses' AND column_name = 'incident'")).all())
+
+
+def test_0006_downgrade_puis_upgrade_sur_tables_sans_code_long(url, proprietaire, course):
+    config = migration.config_alembic(url)
+    assert _longueurs_incident(proprietaire) == {"participations": 64, "performances_historiques": 64}
+    command.downgrade(config, "0005_proprietaire_force_rls")
+    assert _longueurs_incident(proprietaire) == {"participations": 16, "performances_historiques": 16}
+    command.upgrade(config, "head")
+    assert _longueurs_incident(proprietaire) == {"participations": 64, "performances_historiques": 64}
+
+
+def test_0006_downgrade_refuse_si_un_code_depasse_16_caracteres(url, proprietaire, course):
+    code = "DISQUALIFIE_POUR_ALLURE_IRREGULIERE"
+    with proprietaire.begin() as connexion:
+        connexion.execute(text("UPDATE courses.participations SET incident = :c WHERE num_pmu = 1"), {"c": code})
+    with pytest.raises(RuntimeError, match=r"courses\.participations \(1 ligne\(s\)\)") as erreur:
+        command.downgrade(migration.config_alembic(url), "0005_proprietaire_force_rls")
+    assert code not in str(erreur.value)
+    assert "performances_historiques" not in str(erreur.value)
+    assert _longueurs_incident(proprietaire) == {"participations": 64, "performances_historiques": 64}
+    assert migration.revision_a_jour(proprietaire)
+
+
+def test_0006_ingestion_ecrit_le_code_pmu_le_plus_long(url, course):
+    """Chemin d'écriture réel de l'ingestion (sous role_ingestion) : le code
+    de 35 caractères vu en production passe par save_partants,
+    update_resultats et save_historique."""
+    code = "DISQUALIFIE_POUR_ALLURE_IRREGULIERE"
+    repository = repository_en_role(url, "role_ingestion")
+    try:
+        partants = [_partant(1, "ALPHA"), _partant(2, "BETA")]
+        partants[0].incident = code
+        repository.save_partants(course, partants)
+        with repository.engine.connect() as connexion:
+            assert connexion.execute(text(
+                "SELECT incident FROM participations WHERE course_id = :c AND num_pmu = 1"), {"c": course}).scalar() == code
+        arrivee = [_partant(1, "ALPHA"), _partant(2, "BETA")]
+        arrivee[1].incident, arrivee[0].ordre_arrivee = code, 1
+        repository.update_resultats(course, arrivee, arrivee_definitive=True)
+        repository.save_historique(course, {1: [PerformancePassee(
+            date=date(2026, 11, 1), hippodrome="CHANTILLY", discipline="plat", allocation=None, distance=1600.0,
+            nb_participants=10, rang=None, incident=code)]})
+        with repository.engine.connect() as connexion:
+            assert connexion.execute(text(
+                "SELECT num_pmu, incident FROM participations WHERE course_id = :c ORDER BY num_pmu"),
+                {"c": course}).all() == [(1, None), (2, code)]
+            assert connexion.execute(text("SELECT incident FROM performances_historiques")).scalars().all() == [code]
+    finally:
+        repository.engine.dispose()
+
+
 # -- utilisateur de migration et rôles préexistants
 
 def _base_vide() -> str:
