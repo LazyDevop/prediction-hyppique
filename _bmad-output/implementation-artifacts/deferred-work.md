@@ -576,7 +576,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
   summary: Before the cutover (P13), the daily backup loop must count a day as done only when the remote copy is verified. The B2a job writes the local manifest before the remote copy, `sauvegarde_quotidienne` reads "done today" from it, and the hourly retry lives in memory only: after a remote-copy failure and a restart, the day stays without an off-host copy until the next day.
   evidence: Rehearsal v2: remote copy failed (rclone `mkdir /distant: permission denied`), the service restarted, logged "dernière réussite locale : 2026-12-28" and did not retry.
+  resolved: Fixed via spec-7-2-p13-sauvegarde-copie-distante.md (P13 lifted once merged into `main`) — the job writes `.derniere-copie-distante.json` right after its own pair is verified remotely (before catch-up and retention; write failure = step "marqueur", exit 1); the loop reads only that marker, re-reads it every turn and after every job (success = marker written by that job, midnight-safe), and persists failures in `.dernier-echec` (future-dated ignored, previous-day removed). The rehearsal case (failure, restart 20 min later) is a test in backend/tests/test_sauvegarde_quotidienne.py.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
   summary: The VPS override must name an image for `outils` and `provisionnement` too (not only `sauvegarde`): all three have `build:` only and the VPS starts with `--no-build` and has no sources (P12, B4).
   evidence: Rehearsal v2, `docker compose --profile outils config` with an override mimicking commit 7667310.
+
+## Deferred from: review of spec-7-2-p13-sauvegarde-copie-distante.md (2026-12-28)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-p13-sauvegarde-copie-distante.md`
+  summary: Alert on the age of `.derniere-copie-distante.json` (for example older than 26 h) through the healthcheck or an external probe. A catch-up or retention failure that repeats every day, or a marker that stops moving forward, shows up today only as one ERROR log line, and the container stays healthy.
+  evidence: Review loop 1 of the P13 fix; see also the earlier freshness-alert entry.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-p13-sauvegarde-copie-distante.md`
+  summary: If writing the success marker fails on every try (marker-only EACCES or ENOSPC), the loop makes a new dump and remote upload every hour until midnight, with no retention. Consider detecting that today's verified pair already exists and writing the marker for it instead of dumping again.
+  evidence: Edge-case review of the P13 fix (`sauvegarder()`, step "marqueur").

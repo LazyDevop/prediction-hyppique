@@ -415,9 +415,15 @@ def test_sauvegarde_ok(lancer, distant, sortie, cles, capsys, caplog, monkeypatc
 
     assert lancer(distant) == 0
 
-    locaux = _fichiers(lancer.dossier)
+    locaux = [n for n in _fichiers(lancer.dossier) if not n.startswith(".")]
     assert len(locaux) == 2 and locaux[0].endswith(".dump.age") and locaux[1].endswith(".json")
     assert _distants_noms(distant) == locaux
+    # Correctif P13 : marqueur de la copie distante vérifiée, jamais copié au distant.
+    assert _fichiers(lancer.dossier) == [sp.MARQUEUR_COPIE_DISTANTE] + locaux
+    marqueur = lire_json(lancer.dossier / sp.MARQUEUR_COPIE_DISTANTE)
+    assert marqueur["fichier"] == locaux[0] and marqueur["sha256"] == lire_json(lancer.dossier / locaux[1])["sha256"]
+    assert caplog.text.index(f"Copie distante de {locaux[1]} vérifiée") < caplog.text.index(
+        f"Marqueur {sp.MARQUEUR_COPIE_DISTANTE} écrit")
     dump = lancer.dossier / locaux[0]
     manifeste = lire_json(lancer.dossier / locaux[1])
     assert dump.read_bytes().startswith(sp.EN_TETE_AGE)
@@ -565,6 +571,7 @@ def test_copie_distante_en_echec(lancer, monkeypatch, caplog):
     assert set(anciennes) < set(complets) and len(complets) == 41  # copie locale gardée, aucune rétention
     assert "étape « copie distante »" in caplog.text
     assert "secret-injoignable" not in caplog.text
+    assert not (lancer.dossier / sp.MARQUEUR_COPIE_DISTANTE).exists()  # P13 : pas « faite »
 
 
 @avec_binaires
@@ -580,6 +587,7 @@ def test_copie_distante_alteree(lancer, distant, monkeypatch, caplog):
     assert set(anciennes) < set(complets) and len(complets) == 41  # tout gardé localement
     assert _distants_noms(distant) == avant_distant  # moitié écrite retirée, rien d'autre supprimé
     assert "étape « copie distante »" in caplog.text and "Copie distante retirée" in caplog.text
+    assert not (lancer.dossier / sp.MARQUEUR_COPIE_DISTANTE).exists()  # P13 : pas « faite »
 
 
 @avec_binaires
@@ -664,6 +672,193 @@ def test_retention_distante_en_echec(lancer, distant, monkeypatch, caplog):
 
     assert "étape « rétention distante »" in caplog.text
     assert len(sp.sauvegardes_completes(_distants_noms(distant))) == 21
+    nouvelle = max(sp.sauvegardes_completes(_fichiers(lancer.dossier)))
+    assert lire_json(lancer.dossier / sp.MARQUEUR_COPIE_DISTANTE)["fichier"] == sp.nom_dump(nouvelle)  # P13
+
+
+# -- marqueur de copie distante (correctif P13), job factice : sans binaires
+
+URL_FACTICE = "postgresql+psycopg://sauvegarde_user@127.0.0.1:5432/hippique"
+SHA_HIER = "b" * 64
+HIER = datetime(2026, 12, 26, 2, 0, 1, tzinfo=timezone.utc)
+INSTANT_PASSE = datetime(2026, 12, 27, 2, 0, 5, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def job_factice(tmp_path, monkeypatch):
+    """`sauvegarder()` réel ; dump, clé, copie distante, rattrapage et
+    rétention distante remplacés. `appels` garde l'ordre des étapes et, pour
+    chacune, si le marqueur du jour existait déjà."""
+    dossier = tmp_path / "sauvegardes"
+    dossier.mkdir()
+    appels = []
+    pannes = {}
+
+    def marque_du_jour():
+        chemin = dossier / sp.MARQUEUR_COPIE_DISTANTE
+        return chemin.exists() and lire_json(chemin)["fichier"] == sp.nom_dump(INSTANT_PASSE)
+
+    def etape(nom):
+        appels.append((nom, marque_du_jour()))
+        if nom in pannes:
+            raise pannes[nom]
+
+    def dumper(_config, partiel, _delai):
+        partiel.write_bytes(sp.EN_TETE_AGE + b"dump factice")
+        return {"serveur": "17.0", "base": "hippique", "revision": "0007", "lignes": {}, "colonnes": "0" * 64,
+                "agregats": {}, "duree_etat_s": 0.0, "duree_pg_dump_age_s": 0.0}
+
+    monkeypatch.setattr(sp, "lire_destinataires", lambda _c: ["age1factice"])
+    monkeypatch.setattr(sp, "dumper", dumper)
+    monkeypatch.setattr(sp, "version_pg_dump", lambda: "pg_dump (PostgreSQL) 17.0")
+    monkeypatch.setattr(sp, "televerser_paire", lambda *a: etape("copie distante"))
+    monkeypatch.setattr(sp, "rattraper", lambda *a: etape("rattrapage distant"))
+    monkeypatch.setattr(sp, "retention_distante", lambda *a, **k: etape("rétention distante"))
+    retention_locale = sp.retention_locale
+
+    def retention_locale_suivie(*a, **k):
+        etape("rétention locale")
+        return retention_locale(*a, **k)
+
+    monkeypatch.setattr(sp, "retention_locale", retention_locale_suivie)
+    config = sp.Configuration(URL_FACTICE, tmp_path / "cle.pub", dossier, "factice:bucket")
+
+    def _lancer() -> int:
+        return sp.sauvegarder(config, INSTANT_PASSE)
+
+    _lancer.dossier, _lancer.appels, _lancer.pannes = dossier, appels, pannes
+    return _lancer
+
+
+def _marqueur_d_hier(dossier: Path) -> bytes:
+    sp.ecrire_marqueur_copie_distante(dossier, HIER, sp.nom_dump(HIER), SHA_HIER)
+    return (dossier / sp.MARQUEUR_COPIE_DISTANTE).read_bytes()
+
+
+def test_p13_marqueur_ecrit_seulement_apres_la_copie_distante_verifiee(job_factice, caplog):
+    caplog.set_level("INFO")
+    _marqueur_d_hier(job_factice.dossier)
+
+    assert job_factice() == 0
+
+    assert job_factice.appels == [("copie distante", False), ("rattrapage distant", True),
+                                  ("rétention locale", True), ("rétention distante", True)]
+    dump = job_factice.dossier / sp.nom_dump(INSTANT_PASSE)
+    marqueur = lire_json(job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE)
+    assert marqueur == {"instant": "2026-12-27T02:00:05Z", "fichier": dump.name,
+                        "sha256": sp.sha256_fichier(dump)[0]}
+    assert sorted(p.name for p in job_factice.dossier.iterdir()) == [
+        sp.MARQUEUR_COPIE_DISTANTE, dump.name, sp.nom_manifeste_pour(dump.name)]  # aucun temporaire
+    if os.name != "nt":
+        assert (job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE).stat().st_mode & 0o777 == 0o600
+    assert f"Marqueur {sp.MARQUEUR_COPIE_DISTANTE} écrit" in caplog.text
+
+
+@pytest.mark.parametrize("message", [
+    "rclone copyto en échec (code 1) : distant injoignable",
+    "Copie distante de prediction_20261227T020005Z.dump.age différente : sha256 0000…",  # copie altérée
+])
+def test_p13_copie_distante_en_echec_ou_alteree_marqueur_inchange(job_factice, caplog, message):
+    avant = _marqueur_d_hier(job_factice.dossier)
+    job_factice.pannes["copie distante"] = sp.ErreurSauvegarde(message)
+
+    assert job_factice() == 1
+
+    assert (job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE).read_bytes() == avant
+    assert [n for n, _ in job_factice.appels] == ["copie distante"]  # ni rattrapage ni rétention
+    assert sp.nom_dump(INSTANT_PASSE) in os.listdir(job_factice.dossier)  # copie locale gardée
+    assert "étape « copie distante »" in caplog.text
+
+
+def test_p13_copie_distante_en_echec_sans_marqueur_rien_n_est_ecrit(job_factice):
+    job_factice.pannes["copie distante"] = sp.ErreurSauvegarde("rclone copyto en échec (code 1)")
+    assert job_factice() == 1
+    assert not (job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE).exists()
+
+
+@pytest.mark.parametrize("etape", ["rattrapage distant", "rétention locale", "rétention distante"])
+def test_p13_echec_apres_la_copie_verifiee_marqueur_ecrit_code_1(job_factice, caplog, etape):
+    _marqueur_d_hier(job_factice.dossier)
+    job_factice.pannes[etape] = sp.ErreurSauvegarde(f"{etape} : panne simulée")
+
+    assert job_factice() == 1
+
+    marqueur = lire_json(job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE)
+    assert marqueur["fichier"] == sp.nom_dump(INSTANT_PASSE) and marqueur["instant"] == "2026-12-27T02:00:05Z"
+    assert f"étape « {etape} »" in caplog.text
+    etapes = [n for n, _ in job_factice.appels]
+    assert etapes == ["copie distante", "rattrapage distant", "rétention locale", "rétention distante"][
+        :etapes.index(etape) + 1]  # rien après l'étape en échec
+    if etape == "rattrapage distant":
+        assert not {"rétention locale", "rétention distante"} & set(etapes)  # aucune rétention
+
+
+def test_p13_ecriture_du_marqueur_en_echec_code_1_copies_gardees(job_factice, monkeypatch, caplog):
+    avant = _marqueur_d_hier(job_factice.dossier)
+    original = os.replace
+
+    def replace(source, destination):
+        if Path(destination).name == sp.MARQUEUR_COPIE_DISTANTE:
+            raise OSError(28, "disque plein simulé")
+        return original(source, destination)
+
+    monkeypatch.setattr(sp.os, "replace", replace)
+
+    assert job_factice() == 1
+
+    assert "étape « marqueur »" in caplog.text and "Copies locale et distante gardées" in caplog.text
+    assert [n for n, _ in job_factice.appels] == ["copie distante"]  # ni rattrapage ni rétention
+    dump = sp.nom_dump(INSTANT_PASSE)
+    assert sorted(os.listdir(job_factice.dossier)) == [sp.MARQUEUR_COPIE_DISTANTE, dump,
+                                                       sp.nom_manifeste_pour(dump)]  # temporaire retiré
+    assert (job_factice.dossier / sp.MARQUEUR_COPIE_DISTANTE).read_bytes() == avant
+
+
+def test_p13_retention_et_orphelins_ignorent_les_marqueurs(job_factice):
+    """Les deux fichiers cachés survivent à la rétention locale réelle, même
+    avec de vieilles sauvegardes et des orphelines à supprimer."""
+    dossier = job_factice.dossier
+    for jours in range(1, 80):
+        instant = INSTANT_PASSE - timedelta(days=jours)
+        (dossier / sp.nom_dump(instant)).write_bytes(sp.EN_TETE_AGE + b"ancienne")
+        (dossier / sp.nom_manifeste_pour(sp.nom_dump(instant))).write_text("{}", encoding="utf-8")
+    orpheline = sp.nom_dump(INSTANT_PASSE - timedelta(days=200))
+    (dossier / orpheline).write_bytes(sp.EN_TETE_AGE)
+    _marqueur_d_hier(dossier)
+    (dossier / sp.MARQUEUR_ECHEC).write_text("2026-12-27T01:00:00Z\n", encoding="utf-8")
+    marqueurs = {sp.MARQUEUR_COPIE_DISTANTE, sp.MARQUEUR_ECHEC}
+    noms = os.listdir(dossier)
+    assert marqueurs <= set(noms)
+    assert not marqueurs & set(sp.orphelins(noms))
+    completes, orphelines = sp.plan_retention(noms, INSTANT_PASSE.date())
+    assert orpheline in orphelines and completes  # la rétention aura bien du travail
+    assert not marqueurs & set(completes + orphelines)
+
+    assert job_factice() == 0
+
+    restants = os.listdir(dossier)
+    assert orpheline not in restants  # la rétention a tourné
+    assert (dossier / sp.MARQUEUR_COPIE_DISTANTE).is_file() and (dossier / sp.MARQUEUR_ECHEC).is_file()
+    assert (dossier / sp.MARQUEUR_ECHEC).read_text(encoding="utf-8") == "2026-12-27T01:00:00Z\n"  # intact
+    assert not marqueurs & set(sp.orphelins(restants))
+    assert not marqueurs & {n for i in sp.sauvegardes_completes(restants) for n in sp._fichiers(i)}
+    completes, orphelines = sp.plan_retention(restants, INSTANT_PASSE.date())
+    assert not marqueurs & set(completes + orphelines)
+
+
+def test_p13_nettoyage_des_temporaires_de_marqueur(tmp_path, caplog):
+    caplog.set_level("INFO")
+    restes = [f"{sp.MARQUEUR_COPIE_DISTANTE}.abc123.tmp", f"{sp.MARQUEUR_ECHEC}.xyz789.tmp"]
+    for nom in restes:
+        (tmp_path / nom).write_bytes(b"interrompu")
+    gardes = [sp.MARQUEUR_COPIE_DISTANTE, sp.MARQUEUR_ECHEC, "prediction_20261227T020001Z.json", "autre.tmp"]
+    for nom in gardes:
+        (tmp_path / nom).write_text("{}", encoding="utf-8")
+
+    sp.nettoyer_partiels(tmp_path)
+
+    assert sorted(os.listdir(tmp_path)) == sorted(gardes)
+    assert all(nom in caplog.text for nom in restes)
 
 
 @avec_binaires

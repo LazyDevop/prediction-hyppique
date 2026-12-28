@@ -33,7 +33,11 @@ ignoré par git ; jamais dans une image ni un compose versionné) :
    moitié de paire écrite. Puis rattrapage : les sauvegardes locales gardées
    qui manquent au distant y sont copiées et vérifiées. Sans la clé privée,
    c'est tout ce que l'hôte peut prouver ; seule une restauration prouve la
-   sauvegarde.
+   sauvegarde. Dès la paire de la passe vérifiée au distant, et avant le
+   rattrapage, le marqueur `.derniere-copie-distante.json` (instant, fichier,
+   sha256 ; écriture atomique, 0600) est écrit : c'est lui, pas le manifeste
+   local, qui dit à la boucle quotidienne que la sauvegarde du jour est faite
+   (correctif P13). Un échec de son écriture : code 1, étape « marqueur ».
 5. Rétention (`a_conserver`) locale et distante (sauf `--sans-retention-distante` :
    cycle de vie du bucket), seulement après ces vérifications ; la sauvegarde
    qui vient d'être vérifiée n'est jamais supprimée ; les moitiés de paire
@@ -87,6 +91,11 @@ DELAI_DEFAUT_S = 7200
 ESPACE_MINIMAL_DEFAUT = 1024 ** 3
 VERROU = ".sauvegarde.verrou"
 VERROU_PERIME_S = 12 * 3600
+# Marqueurs de la boucle quotidienne (correctif P13) : fichiers cachés, que
+# `instant_du_nom` ne reconnaît pas (ni rétention, ni orphelins, ni rattrapage).
+MARQUEUR_COPIE_DISTANTE = ".derniere-copie-distante.json"
+MARQUEUR_ECHEC = ".dernier-echec"
+FORMAT_INSTANT = "%Y-%m-%dT%H:%M:%SZ"
 
 PREFIXE = "prediction_"
 SUFFIXE_DUMP = ".dump.age"
@@ -500,6 +509,11 @@ def nettoyer_partiels(dossier: Path) -> None:
     for chemin in sorted(dossier.glob(f"{PREFIXE}*{SUFFIXE_PARTIEL}")):
         chemin.unlink(missing_ok=True)
         logger.info("Fichier partiel d'une passe interrompue supprimé : %s", chemin.name)
+    # Temporaires des marqueurs (`ecrire_atomique_0600` interrompue).
+    for marqueur in (MARQUEUR_COPIE_DISTANTE, MARQUEUR_ECHEC):
+        for chemin in sorted(dossier.glob(f"{marqueur}.*.tmp")):
+            chemin.unlink(missing_ok=True)
+            logger.info("Temporaire de marqueur d'une écriture interrompue supprimé : %s", chemin.name)
 
 
 def _entier_positif(variable: str, defaut: int) -> int:
@@ -662,6 +676,33 @@ def ecrire_manifeste(chemin_partiel: Path, manifeste: dict) -> None:
         os.fsync(fichier.fileno())
 
 
+def ecrire_atomique_0600(chemin: Path, contenu: bytes) -> None:
+    """Écrit `chemin` d'un coup : fichier temporaire du même dossier (mode
+    0600, fsync), puis `os.replace`. Un lecteur voit l'ancien contenu ou le
+    nouveau, jamais un fichier à moitié écrit. `mkstemp` crée le fichier en
+    0600. Le renommage n'est pas synchronisé au niveau du dossier : une
+    panne peut seulement perdre la nouvelle version (côté sûr : une
+    sauvegarde de plus)."""
+    descripteur, temporaire = tempfile.mkstemp(dir=str(chemin.parent), prefix=chemin.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(descripteur, "wb") as fichier:
+            fichier.write(contenu)
+            fichier.flush()
+            os.fsync(fichier.fileno())
+        os.replace(temporaire, chemin)
+    except BaseException:
+        Path(temporaire).unlink(missing_ok=True)
+        raise
+
+
+def ecrire_marqueur_copie_distante(dossier: Path, instant: datetime, fichier: str, sha256: str) -> None:
+    """Marqueur lu par la boucle quotidienne : la paire de cette passe est
+    copiée et vérifiée hors de l'hôte (correctif P13)."""
+    contenu = {"instant": utc(instant).strftime(FORMAT_INSTANT), "fichier": fichier, "sha256": sha256}
+    ecrire_atomique_0600(Path(dossier) / MARQUEUR_COPIE_DISTANTE,
+                         (json.dumps(contenu, sort_keys=True) + "\n").encode("utf-8"))
+
+
 def retirer_distant(chemin_distant: str) -> None:
     """Suppression distante au mieux (après un échec) : journalisée."""
     resultat = rclone("deletefile", chemin_distant, verifier=False)
@@ -822,6 +863,13 @@ def sauvegarder(config: Configuration, maintenant: Optional[datetime] = None) ->
         etape = "copie distante"
         televerser_paire(config.distant, dump, manifeste, sha256, taille)
 
+        # Correctif P13 : « faite » = paire de cette passe vérifiée hors de
+        # l'hôte ; écrit avant rattrapage et rétention (un échec de ceux-ci
+        # ne refait pas la sauvegarde du jour).
+        etape = "marqueur"
+        ecrire_marqueur_copie_distante(config.dossier, instant, dump.name, sha256)
+        logger.info("Marqueur %s écrit : copie distante de %s vérifiée", MARQUEUR_COPIE_DISTANTE, dump.name)
+
         etape = "rattrapage distant"
         aujourd_hui = instant.date()
         rattraper(config.dossier, config.distant, aujourd_hui, instant)
@@ -840,6 +888,9 @@ def sauvegarder(config: Configuration, maintenant: Optional[datetime] = None) ->
                 chemin.unlink(missing_ok=True)
         if etape in ("copie distante", "rattrapage distant"):
             logger.error("Copie locale gardée (%s) ; aucune rétention appliquée", dump.name)
+        elif etape == "marqueur":
+            logger.error("Copies locale et distante gardées (%s) ; marqueur %s non écrit : la boucle quotidienne "
+                         "réessaiera ; aucune rétention appliquée", dump.name, MARQUEUR_COPIE_DISTANTE)
         return CODE_ECHEC
     finally:
         verrou.liberer()

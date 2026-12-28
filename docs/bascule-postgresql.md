@@ -24,7 +24,7 @@ Voir aussi : [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md)
 | P10 | PostgreSQL non publié sur Internet (Docker contourne ufw) | **Oui** (`main`) : aucun `ports:` sur `postgres` (vérifié par `tests/test_compose.py`, même sans Docker, et par `docker port` en répétition v2) ; à recontrôler par `ss -ltn` sur le VPS |
 | P11 | Mode maintenance | **Absent** de l'application : la fenêtre arrête l'api entière (voir §3, étape 2) |
 | P12 | Override du VPS : image nommée pour **`sauvegarde`, `outils` et `provisionnement`** (le VPS démarre en `--no-build`) | **Non** (B4) : répétition v2, ces trois services n'ont que `build:` ; sans image nommée, ils ne démarrent pas sur le VPS |
-| P13 | La boucle de sauvegarde quotidienne ne compte pas comme faite une sauvegarde dont la copie distante a échoué | **Non** : répétition v2, défaut trouvé (§2, « Répétition v2 ») ; correctif court à faire avant la bascule |
+| P13 | La boucle de sauvegarde quotidienne ne compte pas comme faite une sauvegarde dont la copie distante a échoué | **Corrigé, levé une fois fusionné dans `main`** : marqueur `.derniere-copie-distante.json` écrit par le job après la copie distante vérifiée, échec persisté dans `.dernier-echec` (sauvegarde-postgresql.md, « Planification ») ; défaut trouvé en répétition v2 (§2) |
 
 ## 2. Répétitions
 
@@ -185,8 +185,12 @@ Docker Compose 5.8.1.
    répétition : remote mal monté, échec, redémarrage, « dernière réussite
    locale : 2026-12-28 », aucun nouvel essai). Les données restent sur le
    VPS. Correctif : ne compter comme réussie qu'une sauvegarde dont la
-   copie distante est vérifiée (marqueur écrit par le job, ou manifeste
-   distant).
+   copie distante est vérifiée. **Corrigé, levé une fois fusionné dans
+   `main`** : le job
+   écrit le marqueur `.derniere-copie-distante.json` après la copie
+   distante vérifiée de sa paire ; la boucle ne lit plus que lui, et persiste
+   l'échec dans `.dernier-echec` (le cas de la répétition est un test :
+   redémarrage 20 min après l'échec, nouvel essai 40 min plus tard).
 4. **Mémoire de `sauvegarde`** : 76 % de sa limite pendant le dump. La base
    va grossir : relever le pic sur le VPS ; passer à 384 Mo si le pic
    dépasse 85 %.
@@ -290,9 +294,18 @@ réunion).**
     présent ; bilan du lendemain produit.
 15. **Sauvegarde B2a** immédiate de la base basculée : le service
     `sauvegarde` la lance seul au démarrage s'il est après 02 h UTC et
-    qu'aucun manifeste du jour n'existe ; sinon `$DC run --rm sauvegarde
-    python -m app.jobs.sauvegarder_postgresql`. Puis restauration hors VPS
-    dans les 24 h (36/36).
+    que le marqueur `.derniere-copie-distante.json` n'est pas du jour. Un
+    échec persisté du jour (`.dernier-echec`) retarde ce lancement de
+    `SAUVEGARDE_REESSAI_S` (1 h par défaut), même à travers un redémarrage.
+    Vérifier en lecture seule : `$DC exec sauvegarde ls -la /sauvegardes`
+    puis `cat` des deux marqueurs (service arrêté : conteneur jetable,
+    volume monté `:ro`, sauvegarde-postgresql.md « Planification »). Pour
+    ne pas attendre : `$DC run --rm sauvegarde python -m
+    app.jobs.sauvegarder_postgresql` ; la boucle relit le marqueur à
+    chaque tour, la passe manuelle compte aussitôt (nouvel essai annulé).
+    Le renommage du marqueur n'est pas synchronisé au niveau du dossier :
+    une panne ne peut que le perdre (côté sûr : une sauvegarde de plus).
+    Puis restauration hors VPS dans les 24 h (36/36).
 
 ## 4. Checklists
 
@@ -301,7 +314,11 @@ réunion).**
 - [x] PR #2 à #7 fusionnées (2026-12-28, `main` = `f47932f`) ; B2b
       (compose, URLs par service, `init: true`, limites mémoire,
       healthchecks, aucun port PostgreSQL publié) compris.
-- [ ] Correctif P13 fusionné (sauvegarde réussie = copie distante vérifiée).
+- [ ] Correctif P13 fusionné dans `main` (sauvegarde réussie = copie
+      distante vérifiée).
+- [ ] Scénario P13 rejoué sur la vraie pile (hors production) : copie
+      distante en échec, redémarrage de `sauvegarde`, nouvel essai à
+      l'heure prévue par `.dernier-echec`, puis marqueur du jour.
 - [ ] Images backend **et** sauvegarde construites depuis `main`, présentes
       sur le VPS, étiquetées par commit ; override du VPS nommant l'image de
       `sauvegarde`, `outils` et `provisionnement` (P12) ; `docker compose
@@ -430,9 +447,10 @@ P1, P2, P3 et P10 sont levés. Restent six points avant d'ouvrir la fenêtre :
 4. **P12** : override du VPS complété (images de `sauvegarde`, `outils`,
    `provisionnement`) et images chargées sur le VPS.
 5. **P13** : correctif de la boucle de sauvegarde (une sauvegarde ne compte
-   comme faite que si la copie distante est vérifiée). Court, mais à faire
-   avant : sinon un redémarrage après un échec de copie distante laisse le
-   jour sans copie hors serveur.
+   comme faite que si la copie distante est vérifiée). Corrigé, levé une
+   fois fusionné dans `main` et le scénario rejoué sur la vraie pile. Sans
+   lui, un redémarrage après un échec de copie distante laisse le jour sans
+   copie hors serveur.
 6. **Delta du retour arrière R2** : écrire l'outil de rejeu PostgreSQL →
    SQLite, ou accepter par écrit de perdre, en cas de retour, les
    pronostics et instantanés de cotes écrits après la bascule.
