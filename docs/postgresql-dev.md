@@ -5,8 +5,9 @@ code et la chaîne Alembic tournent aussi sur PostgreSQL 17, avec trois schémas
 (`courses`, `comptes`, `audit`) et un rôle par écrivain (AD-19). Ce document
 explique comment lancer la suite de tests contre un PostgreSQL local, et
 (story 7.2-B1) comment provisionner les rôles et les utilisateurs LOGIN d'un
-serveur. Le service `postgres` du compose vient avec la story 7.2-B2b, la
-bascule avec 7.2-B4. La copie des données (7.2-B3) est décrite dans
+serveur. Le service `postgres` du compose et une URL par service sont dans
+la surcouche `docker-compose.postgresql.yml` (story 7.2-B2b, section
+« Compose en mode PostgreSQL ») ; la bascule vient avec 7.2-B4. La copie des données (7.2-B3) est décrite dans
 [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md), la sauvegarde
 chiffrée et la restauration vérifiée (7.2-B2a) dans
 [sauvegarde-postgresql.md](sauvegarde-postgresql.md).
@@ -20,8 +21,8 @@ chiffrée et la restauration vérifiée (7.2-B2a) dans
 | `alembic_version` | dans la base | `public.alembic_version` (`version_table_schema` explicite), lisible par les cinq rôles |
 | Révision `0002_schemas_roles_droits` | ne fait rien | schémas `comptes` et `audit` (vides), rôles NOLOGIN, droits, RLS |
 | Révision `0003_pronostics_scelles` | ne fait rien | trigger `pronostic_scelle` : aucun cheval ajouté à un run déjà validé |
-| Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | refusée : arrive avec 7.2-B2b (aucune migration sans sauvegarde) |
-| Sauvegarde quotidienne (7.2-B2a) | — | `pg_dump` chiffré par `age`, copié par `rclone` ([sauvegarde-postgresql.md](sauvegarde-postgresql.md)) |
+| Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | base vide : migrée sans sauvegarde ; base en retard : refusée (aucune migration sans sauvegarde ; deferred-work, après 7.2-B2b) |
+| Sauvegarde quotidienne (7.2-B2a, planifiée en 7.2-B2b) | — | `pg_dump` chiffré par `age`, copié par `rclone`, service `sauvegarde` du compose ([sauvegarde-postgresql.md](sauvegarde-postgresql.md)) |
 | Instants (`InstantUTC`, story 7.2-C) | `DATETIME`, texte UTC naïf inchangé | `timestamptz`, session en `timezone=UTC` ; lus en UTC conscient sur les deux |
 | Révision `0004_instants_timestamptz` | ne fait rien | huit colonnes `timestamp` → `timestamptz` (`AT TIME ZONE 'UTC'`) |
 | Révision `0005_proprietaire_force_rls` | ne fait rien | RLS sur `cotes_instantanees`, RLS forcée sur les pronostics et les instantanés, propriétaire limité à SELECT et INSERT |
@@ -279,6 +280,181 @@ production.
 docker rm -f pg-test
 ```
 
+## Compose en mode PostgreSQL (story 7.2-B2b)
+
+### Deux modes, un seul changement
+
+- **SQLite** (défaut) : `docker-compose.yml` seul. Inchangé hormis le
+  durcissement commun aux deux modes : `init: true` (tini relaie SIGTERM :
+  arrêt en quelques secondes, code 143, plus jamais 137 après 30 s),
+  `stop_grace_period: 20s`, `APP_ENV=production` partout, limites mémoire
+  mesurées à la répétition (api 512m, ingestion 384m, cotes 256m,
+  pronostics 640m, `rebuild` sans limite), healthchecks.
+- **PostgreSQL** : ajouter la surcouche `docker-compose.postgresql.yml` par
+  `COMPOSE_FILE` (dans le `.env` du projet ou l'environnement) :
+
+  ```sh
+  # PC
+  COMPOSE_FILE=docker-compose.yml:docker-compose.postgresql.yml
+  # VPS : l'override reste dans la liste (-f l'empêcherait de se charger)
+  COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:docker-compose.postgresql.yml
+  ```
+
+  Sous Windows le séparateur est « ; » (ou `COMPOSE_PATH_SEPARATOR=:`).
+  Retour à SQLite : retirer la surcouche de `COMPOSE_FILE`, puis `up -d`.
+
+La surcouche ajoute :
+
+| Service | Contenu |
+|---|---|
+| `postgres` | `postgres:17.12` épinglé par empreinte, volume `hippique_pgdata`, **aucun `ports:`** (Docker contourne ufw), `shared_buffers=256MB`, `effective_cache_size=768MB`, `work_mem=8MB`, `maintenance_work_mem=128MB`, `max_connections=60`, `pg_isready` par TCP, `mem_limit: 768m`, `init` |
+| `api`, `ingestion`, `cotes`, `pronostics`, `rebuild` | `environment: !override` (variables non secrètes seulement : la `DATABASE_URL` SQLite disparaît), `.env` + leur fichier `secrets/postgresql/<service>.env` exigé (`rebuild` : `ingestion.env`) ; l'api attend `postgres` sain, les autres attendent l'api saine (elle migre d'abord) |
+| `sauvegarde` | image `backend/Dockerfile.sauvegarde`, boucle quotidienne `app.jobs.sauvegarde_quotidienne` ([sauvegarde-postgresql.md](sauvegarde-postgresql.md)), volume `hippique_sauvegardes` sur `/sauvegardes`, clé publique montée en lecture seule, `mem_limit: 256m` |
+| `outils` (profil `outils`) | image backend, `migration.env`, volume `hippique_data` : copie B3 et correction des dates |
+| `provisionnement` (profil `outils`) | image backend, `admin.env`, `./secrets/postgresql` monté sur `/secrets` |
+
+Ni socket Docker, ni cron de l'hôte, ni secret dans un fichier compose ou
+une image.
+
+### Fichiers de secrets
+
+Tous sous `secrets/` (ignoré par git), mode 0600, jamais affichés :
+
+| Fichier | Variables | Lu par |
+|---|---|---|
+| `secrets/postgresql/admin.env` | `POSTGRES_PASSWORD`, `POSTGRES_ADMIN_URL` | `postgres` (initialisation du volume), `provisionnement` |
+| `secrets/postgresql/api.env` | `DATABASE_URL` (`api_user`), `DATABASE_URL_MIGRATION` (`migration_user`) | `api` |
+| `secrets/postgresql/ingestion.env` | `DATABASE_URL` (`ingestion_user`) | `ingestion`, `rebuild` |
+| `secrets/postgresql/cotes.env` | `DATABASE_URL` (`cotes_user`) | `cotes` |
+| `secrets/postgresql/pronostics.env` | `DATABASE_URL` (`pronostics_user`) | `pronostics` |
+| `secrets/postgresql/sauvegarde.env` | `DATABASE_URL_SAUVEGARDE` (`sauvegarde_user`) | `sauvegarde` |
+| `secrets/postgresql/migration.env` | `DATABASE_URL_MIGRATION` | `outils` |
+| `secrets/postgresql/provisionnement.env` | toutes les `DATABASE_URL_<CLÉ>` | référence du provisionnement seulement |
+| `secrets/sauvegarde/rclone.env` | `RCLONE_CONFIG_*`, `SAUVEGARDE_DISTANT` | `sauvegarde` |
+| `secrets/sauvegarde/sauvegarde.pub` | clé **publique** age (lisible par l'uid 10001 : mode 0644) | `sauvegarde` (`/cles/sauvegarde.pub`, lecture seule) |
+
+Chaque service ne reçoit que son URL : aucun n'a celle d'un autre. Un
+fichier absent fait échouer `docker compose` (toute commande) en le nommant.
+
+### Provisionner dans un conteneur (VPS, sans git)
+
+Le conteneur `provisionnement` n'a pas git : le script refuse d'écrire hors
+d'un dépôt git sans `--hors-depot` (la commande du service le passe).
+Depuis le dossier du compose, avec `COMPOSE_FILE` en mode PostgreSQL :
+
+```sh
+install -d -m 0700 secrets/postgresql secrets/sauvegarde
+umask 077
+# 1. Mot de passe du super-utilisateur (URL-safe), jamais affiché. Jamais
+#    réécrit : le volume hippique_pgdata garde celui de son initialisation.
+[ -e secrets/postgresql/admin.env ] || {
+  mdp=$(openssl rand -hex 32)
+  printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_ADMIN_URL=postgresql://postgres:%s@postgres:5432/postgres\n' \
+      "$mdp" "$mdp" > secrets/postgresql/admin.env
+  unset mdp
+}
+# 2. Fichiers d'amorçage : Compose exige tous les fichiers (`required: true`),
+#    même pour `run provisionnement`. URL volontairement invalide : un service
+#    lancé trop tôt échoue au lieu de retomber sur SQLite. `[ -e … ] ||` : une
+#    relance n'écrase jamais un vrai fichier.
+for f in ingestion cotes pronostics; do
+  [ -e secrets/postgresql/$f.env ] || echo "DATABASE_URL=a-provisionner" > secrets/postgresql/$f.env
+done
+[ -e secrets/postgresql/api.env ] || \
+  printf 'DATABASE_URL=a-provisionner\nDATABASE_URL_MIGRATION=a-provisionner\n' > secrets/postgresql/api.env
+[ -e secrets/postgresql/migration.env ] || \
+  echo "DATABASE_URL_MIGRATION=a-provisionner" > secrets/postgresql/migration.env
+[ -e secrets/postgresql/sauvegarde.env ] || \
+  echo "DATABASE_URL_SAUVEGARDE=a-provisionner" > secrets/postgresql/sauvegarde.env
+# rclone.env est exigé aussi : sans fournisseur choisi (P5), un fichier
+# d'amorçage suffit au provisionnement (seul le service sauvegarde en a besoin).
+[ -e secrets/sauvegarde/rclone.env ] || \
+  echo "SAUVEGARDE_DISTANT=a-provisionner" > secrets/sauvegarde/rclone.env
+# Clé PUBLIQUE age, lisible par l'uid 10001 du service sauvegarde (umask 077
+# la rendrait illisible) ; montée seulement au démarrage de `sauvegarde` :
+# install -m 0644 /chemin/prediction-sauvegarde.pub secrets/sauvegarde/sauvegarde.pub
+# 3. PostgreSQL seul, puis le provisionnement (fichiers à l'utilisateur courant) :
+docker compose up -d --wait postgres
+docker compose run --rm --user "$(id -u):$(id -g)" provisionnement
+```
+
+Le provisionnement n'attend donc pas le choix du stockage objet (P5) : seul
+le service `sauvegarde` a besoin du vrai `rclone.env` et de la clé publique
+(il échoue au démarrage sans la clé, et sa sauvegarde échoue sans remote).
+
+**Règles en mode PostgreSQL :**
+
+- le `.env` partagé du projet ne contient **aucune** variable
+  `DATABASE_URL*` ni `POSTGRES_*` : il est lu par tous les services
+  applicatifs, qui recevraient alors une URL qui n'est pas la leur ou le
+  mot de passe du super-utilisateur ; seul le fichier de chaque service
+  porte son URL ;
+- l'override du VPS ne définit ni `environment` ni `env_file` pour les
+  services applicatifs : le `!override` de la surcouche, chargée après lui,
+  les effacerait sans le dire ; toute variable non secrète nouvelle va dans
+  les deux fichiers compose du dépôt (parité vérifiée par
+  `tests/test_compose.py`).
+
+Le script écrit la référence `/secrets/provisionnement.env`, puis
+(`--sortie-services /secrets`) les six fichiers par consommateur, chacun
+avec sa seule clé (anciennes lignes retirées), atomiquement et en mode
+0600, **avant** tout changement sur le serveur. Relance et
+`--renouveler` : comme plus haut ; redémarrer ensuite les services
+(`docker compose up -d`, les fichiers sont relus à la création des
+conteneurs). Sur le PC, `secrets/` est dans le dépôt et ignoré : le script
+lancé hors conteneur l'accepte sans `--hors-depot` (règle `git
+check-ignore`).
+
+Règle du dépôt (`--sortie` et chaque fichier de `--sortie-services`) : si
+un `.git` (dossier, ou fichier d'un worktree) existe dans un parent du
+fichier, il doit être ignoré par git ; sinon, refus sauf `--hors-depot`.
+Un refus n'écrit rien et ne touche pas au serveur (code 1).
+
+### Démarrage, santé, arrêt
+
+```sh
+docker compose up -d --wait api      # migre la base (migration_user) puis sert (api_user)
+docker compose up -d --wait          # ingestion, cotes, pronostics, rebuild, sauvegarde
+docker compose ps                    # (healthy) attendu partout sauf rebuild
+docker port <conteneur postgres>     # vide : aucun port publié
+```
+
+- **api** : healthcheck `/health` (exempté du secret d'accès), toutes les
+  15 s, `start_period` 300 s (migration et sa sauvegarde avant uvicorn).
+- **Boucles** : battement (`app/jobs/battement.py`) écrit à chaque passe
+  dans `/tmp/battement` (`BATTEMENT_FICHIER`), jamais pendant l'attente de
+  la base à `head` ; healthcheck `python -m app.jobs.battement --age-max
+  <s>` : cotes 600, pronostics 1800, ingestion 3600, sauvegarde 7200. Un
+  échec marque le conteneur `unhealthy`, **sans redémarrage** (pas
+  d'autoheal : deferred-work).
+- **Arrêt** : `docker compose stop` en quelques secondes (essai : 2,7 s pour
+  toute la pile), code 143 ; une passe en cours est perdue et refaite au
+  démarrage suivant (les transactions gardent la base cohérente).
+- **Outils** :
+
+  ```sh
+  docker compose run --rm outils python -m app.jobs.migrer_vers_postgresql --source /app/data/copie-b3.db
+  docker compose run --rm -e DATABASE_URL=sqlite:////app/data/hippique.db outils \
+      python -m app.jobs.corriger_dates_historique          # sur SQLite, avant l'export
+  ```
+
+### Essai `b2b-essai` (PC, 2026-12-27)
+
+Projet Docker isolé (`-p b2b-essai`), réseau interne sans Internet, aucun
+port publié, secrets d'essai sous le scratchpad, puis `down -v` :
+provisionnement par le service `provisionnement` (refus vérifié sans
+`--hors-depot`, rien écrit) ; base vide migrée par l'api ; tous les
+services `healthy` ; `pg_stat_activity` : `api_user`, `ingestion_user`
+(ingestion et rebuild), `cotes_user`, `pronostics_user`, chacun depuis
+l'adresse de son conteneur, ni `migration_user` ni `postgres` en régime ;
+`docker port` vide partout ; `docker compose stop` en 2,7 s, codes 143 (0
+pour postgres), aucun 137 ; sauvegarde lancée au démarrage (rattrapage,
+`SAUVEGARDE_HEURE` à l'heure courante) vers un remote rclone local, puis
+restaurée hors de la pile : 36/36 contrôles (base presque vide : pas de
+données de courses sans Internet) ; au redémarrage, sauvegarde du jour
+reconnue, pas relancée. Aucune valeur secrète dans les journaux de l'essai
+ni dans le dépôt (`git grep`).
+
 ## À faire en 7.2-B
 
 Fait en 7.2-B1 : utilisateurs LOGIN par service, propriétaire NOLOGIN soumis
@@ -291,9 +467,12 @@ provisionnement).
   `pg_dump` chiffré par `age` et copié hors de l'hôte par `rclone`, rétention
   7 jours / 4 semaines / 6 mois, restauration vérifiée hors du VPS ; voir
   [sauvegarde-postgresql.md](sauvegarde-postgresql.md).
-- 7.2-B2b : service `postgres` du compose, un `DATABASE_URL` par service (pris
-  dans le fichier du provisionnement), planification du job de sauvegarde, et
-  sauvegarde avant migration sur PostgreSQL (aujourd'hui refusée).
+- 7.2-B2b (fait) : surcouche `docker-compose.postgresql.yml` (service
+  `postgres` sans port publié, un fichier d'URL par service écrit par
+  `--sortie-services`, sauvegarde quotidienne, profil `outils`),
+  durcissement du compose SQLite (`init`, limites, healthchecks). Reste la
+  sauvegarde avant migration sur une base PostgreSQL non vide
+  (deferred-work).
 - 7.2-B3 (fait) : copie SQLite → PostgreSQL sous `role_proprietaire`,
   reprenable et vérifiée (`python -m app.jobs.migrer_vers_postgresql`) ; voir
   [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md).

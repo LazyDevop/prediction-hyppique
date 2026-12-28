@@ -17,6 +17,9 @@ __pycache__/
 !.env.example
 *.pem
 *.key
+# Story 7.2-B2b : fichiers de secrets du compose PostgreSQL (URL par service,
+# administrateur, rclone, clé publique age)
+/secrets/
 # Story 7.8 : IP réelles du propriétaire (surcharge locale, jamais versionnée)
 deploy/firewall/ips_autorisees.local.conf
 

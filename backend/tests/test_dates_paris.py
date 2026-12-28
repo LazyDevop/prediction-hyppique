@@ -215,6 +215,9 @@ JOURS_MACHINE_ACCEPTES = {
     # Rétention des sauvegardes PostgreSQL (story 7.2-B2a) : jour UTC de
     # l'horodatage du fichier, pas un jour de course.
     "app/jobs/sauvegarder_postgresql.py": 2,
+    # Planification de la sauvegarde quotidienne (story 7.2-B2b) : jour UTC
+    # du job et des manifestes, pas un jour de course.
+    "app/jobs/sauvegarde_quotidienne.py": 5,
 }
 
 

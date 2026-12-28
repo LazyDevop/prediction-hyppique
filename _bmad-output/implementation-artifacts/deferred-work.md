@@ -441,6 +441,7 @@
 - source_spec: none
   summary: Story 7.2-B2b — `postgres` service in docker-compose (internal network, no published port, healthcheck, memory limits) with one DATABASE_URL per service (LOGIN users from 7.2-B1), APP_ENV=production on every service, and scheduling of the 7.2-B2a backup job.
   evidence: Split from 7.2-B2 on 2026-12-27 (owner decision, Phase 9): the encrypted backup and tested restore (B2a) ship first; the compose service is an independent deliverable.
+  resolved: Done in 7.2-B2b (spec-7-2b2b-compose-postgresql.md, 2026-12-27): `docker-compose.postgresql.yml` overlay (postgres 17.12 pinned by digest, no `ports:`, one `secrets/postgresql/<service>.env` per service, `sauvegarde` daily loop, `outils` profile), hardening of `docker-compose.yml` (`init`, grace period, APP_ENV, measured memory limits, healthchecks). The pre-migration backup on PostgreSQL in `scripts/demarrer_api.py` is still refused (entry below).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b3-migration-donnees.md`
   summary: The import journal `migration_donnees.journal_import` has no end of life: it stays in the production database and in the 7.2-B2a dumps. Decide to archive or drop it once the owner has validated the switch (7.2-B4); dropping it is "Ask First" in the spec.
@@ -527,3 +528,45 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2a-sauvegarde-chiffree.md`
   summary: A failed restore (after `pg_restore` started) leaves the NOLOGIN roles and a partial database in the disposable instance; the documented fix is to throw the instance away. Add a `--nettoyer` option that drops the partial database and the roles it created.
   evidence: `restaurer_postgresql.restaurer` (message "base partiellement créée"); review loop 1 of 7.2-B2a.
+
+## Deferred from: implementation of spec-7-2b2b-compose-postgresql.md (2026-12-27)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Autoheal. A stale heartbeat (or a failed `/health`) only marks the container `unhealthy`; Docker never restarts it. Decide whether to restart unhealthy services (an autoheal container needs the Docker socket, which is root on the host: "Never" in this spec) or to alert only (freshness alert entry above).
+  evidence: Spec 7.2-B2b, Boundaries ("A failed check only marks the service unhealthy; it does not restart it") and Never (no Docker socket).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Graceful finish of a pass on SIGTERM. With `init: true`, tini relays SIGTERM and the loops (ingestion, cotes, pronostics) end at once (exit 143): the transactions keep the database consistent, but a pass or a batch in progress is lost and redone at the next start. Add a SIGTERM handler that lets the current pass finish (within the 20 s grace period) before exiting.
+  evidence: Trial `b2b-essai` (2026-12-27): `docker compose stop` in 2.7 s, every service exits 143, none 137.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Pre-migration backup on PostgreSQL. `scripts/demarrer_api.py` still refuses to migrate a non-empty PostgreSQL database that is behind `head` (`migration.sauvegarder` is SQLite-only); an empty database is migrated without backup. Before the first schema change after the cutover, run the 7.2-B2a job (or a `pg_dump`) from the api start-up step, or document a manual backup step.
+  evidence: `backend/app/data/migration.py` (`sauvegarder`), `docs/postgresql-dev.md` table "Sauvegarde avant migration"; not in the 7.2-B2b spec tasks.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: First provisioning needs placeholder secret files. The overlay requires every `secrets/postgresql/<service>.env` even for `docker compose run provisionnement` (Compose loads the whole project), so the bootstrap writes placeholders (`DATABASE_URL=a-provisionner`, an invalid URL that makes a service fail loudly rather than fall back to SQLite). A provisioning path without placeholders (separate compose file for the admin tools) would be simpler.
+  evidence: `docker compose config` with a missing `cotes.env` fails even when only `provisionnement` is selected (Compose v5.8.1, 2026-12-27).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: The `sauvegarde` image has no `image:` name in the VPS override (commit 7667310, kept out of this branch). B4 must add `sauvegarde: { image: ... }` to the VPS override (the VPS starts with `--no-build`) and load that image on the VPS with the backend image.
+  evidence: `docker-compose.postgresql.yml` (`sauvegarde.build`); `git show 7667310:deploy/vps/docker-compose.override.yml`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Measure the longest real pass of each loop (morning ingestion with PMU delays, ML pass) against the heartbeat thresholds (3600 / 1800 s), or beat inside long steps; a healthy but long pass is otherwise shown `unhealthy`.
+  evidence: The heartbeat is written once per pass (`scheduler.py`, `pronostics_ml.py`); review loop 1 of 7.2-B2b.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: The daily backup job has no overall timeout; a hung `pg_dump`, `age` or `rclone` keeps the loop beating (container healthy) with no backup. Add a maximum job duration (SIGINT then kill, counted as a failure).
+  evidence: `sauvegarde_quotidienne.lancer_job` waits without limit; review loop 1 of 7.2-B2b.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: A backup failure is kept in memory only: a restart loop starts a new `pg_dump` on every start, and retries run every hour all day, during racing hours. Persist the last failure (marker in `/sauvegardes`) and consider a retry window outside racing hours.
+  evidence: `echec_le` in `sauvegarde_quotidienne.boucle`; `restart: unless-stopped`; review loop 1 of 7.2-B2b.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: Per-service memory limits add up to about 2.8 GB on a 2 GB VPS (overcommit, no host-OOM protection). Measure the real total after the cutover, document the budget, and decide on swap or tighter limits.
+  evidence: limits api 512 + ingestion 384 + cotes 256 + pronostics 640 + postgres 768 + sauvegarde 256 MiB; rehearsal total about 1.2 GB (docs/bascule-postgresql.md §2).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2b2b-compose-postgresql.md`
+  summary: "One URL per service" depends on the shared `.env` holding no `DATABASE_URL*`; only documentation enforces it. Make the start-up account guard refuse any `DATABASE_URL_*` other than the service's own in PostgreSQL mode.
+  evidence: Every app service still loads `.env` in the overlay; review loop 1 of 7.2-B2b.

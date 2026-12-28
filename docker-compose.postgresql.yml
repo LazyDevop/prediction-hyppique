@@ -1,0 +1,226 @@
+# Mode PostgreSQL (story 7.2-B2b) : surcouche de docker-compose.yml, ajoutée
+# par COMPOSE_FILE (jamais par -f sur le VPS : -f empêcherait le chargement
+# automatique de docker-compose.override.yml). Voir docs/postgresql-dev.md.
+#
+#   PC  : COMPOSE_FILE=docker-compose.yml:docker-compose.postgresql.yml
+#   VPS : COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:docker-compose.postgresql.yml
+#   (Windows : séparateur « ; », ou COMPOSE_PATH_SEPARATOR)
+#
+# Aucun secret ici : chaque service lit son fichier de secrets/postgresql/
+# (écrit par scripts/provisionner_postgresql.py --sortie-services, mode
+# 0600, ignoré par git), qui ne contient que SON URL. Un fichier absent fait
+# échouer `docker compose` en le nommant.
+#
+# `environment: !override` remplace la liste du fichier de base : la
+# DATABASE_URL SQLite disparaît (environment l'emporterait sur env_file) ;
+# seules les variables non secrètes y sont répétées.
+#
+# PostgreSQL n'est publié sur AUCUN port (Docker contourne ufw) : jamais de
+# `ports:` sur `postgres`.
+
+x-attendre-api: &attendre-api
+  api:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    init: true
+    # Arrêt rapide (fast shutdown) : quelques secondes au plus ; marge large
+    # pour un checkpoint sur un disque lent.
+    stop_grace_period: 60s
+    mem_limit: 768m
+    # Réglages pour un VPS de 2 Go (répétition, docs/bascule-postgresql.md §2).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - max_connections=60
+    # POSTGRES_PASSWORD (super-utilisateur, initialisation du volume) et
+    # POSTGRES_ADMIN_URL (provisionnement).
+    env_file:
+      - path: secrets/postgresql/admin.env
+        required: true
+    volumes:
+      - hippique_pgdata:/var/lib/postgresql/data
+    # Par TCP : le serveur temporaire de l'initialisation n'écoute que sur
+    # le socket Unix, il n'est donc jamais vu « prêt ».
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  # L'api migre (DATABASE_URL_MIGRATION, migration_user) puis sert
+  # (DATABASE_URL, api_user) : les autres services attendent qu'elle soit saine.
+  api:
+    environment: !override
+      - APP_ENV=production
+    env_file: !override
+      - path: .env
+        required: false
+      - path: secrets/postgresql/api.env
+        required: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ingestion:
+    environment: !override
+      - APP_ENV=production
+      - INGEST_HOUR=6
+    env_file: !override
+      - path: .env
+        required: false
+      - path: secrets/postgresql/ingestion.env
+        required: true
+    depends_on: *attendre-api
+
+  cotes:
+    environment: !override
+      - APP_ENV=production
+      - COTES_POLL_SECONDS=30
+    env_file: !override
+      - path: .env
+        required: false
+      - path: secrets/postgresql/cotes.env
+        required: true
+    depends_on: *attendre-api
+
+  pronostics:
+    environment: !override
+      - APP_ENV=production
+      - PRONOSTICS_HEURE=7
+      - PRONOSTICS_POLL_SECONDS=30
+      - BILAN_HEURE=10
+    env_file: !override
+      - path: .env
+        required: false
+      - path: secrets/postgresql/pronostics.env
+        required: true
+    depends_on: *attendre-api
+
+  # Même rôle que l'ingestion (role_ingestion), donc même fichier.
+  rebuild:
+    environment: !override
+      - APP_ENV=production
+      - PMU_REQUEST_DELAY=2
+      - PMU_REQUEST_JITTER=2
+      - PMU_REQUEST_TIMEOUT=45
+    env_file: !override
+      - path: .env
+        required: false
+      - path: secrets/postgresql/ingestion.env
+        required: true
+    depends_on: *attendre-api
+
+  # Sauvegarde quotidienne (app/jobs/sauvegarde_quotidienne.py) : job 7.2-B2a
+  # une fois par jour à SAUVEGARDE_HEURE UTC (défaut 2), rattrapage au
+  # démarrage, nouvel essai toutes les heures après un échec. Ni socket
+  # Docker ni cron de l'hôte.
+  sauvegarde:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.sauvegarde
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-inconnu}
+    command: ["python", "-m", "app.jobs.sauvegarde_quotidienne"]
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 256m
+    environment:
+      - APP_ENV=production
+      - SAUVEGARDE_CLE_PUBLIQUE_FICHIER=/cles/sauvegarde.pub
+      - SAUVEGARDE_DOSSIER=/sauvegardes
+      - SAUVEGARDE_HEURE=${SAUVEGARDE_HEURE:-2}
+      - SAUVEGARDE_REESSAI_S=${SAUVEGARDE_REESSAI_S:-3600}
+    # DATABASE_URL_SAUVEGARDE ; identifiants rclone (RCLONE_CONFIG_*) et
+    # SAUVEGARDE_DISTANT.
+    env_file:
+      - path: secrets/postgresql/sauvegarde.env
+        required: true
+      - path: secrets/sauvegarde/rclone.env
+        required: true
+    volumes:
+      # Volume neuf : hérite de /sauvegardes de l'image (uid 10001, 0700).
+      - hippique_sauvegardes:/sauvegardes
+      # Clé PUBLIQUE age seulement ; la clé privée ne vient jamais sur l'hôte.
+      - type: bind
+        source: ./secrets/sauvegarde/sauvegarde.pub
+        target: /cles/sauvegarde.pub
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.jobs.battement", "--age-max", "7200"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Outils ponctuels (profil `outils`, jamais démarrés par `up`) :
+  #   docker compose run --rm outils python -m app.jobs.migrer_vers_postgresql --source /app/data/copie-b3.db
+  #   docker compose run --rm -e DATABASE_URL=sqlite:////app/data/hippique.db outils \
+  #       python -m app.jobs.corriger_dates_historique
+  outils:
+    build: ./backend
+    profiles: ["outils"]
+    command: ["true"]
+    init: true
+    environment:
+      - APP_ENV=production
+    env_file:
+      - path: secrets/postgresql/migration.env
+        required: true
+    volumes:
+      - hippique_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Provisionnement (administrateur, une fois par serveur, puis à chaque
+  # --renouveler) : écrit les fichiers de secrets/postgresql/ depuis le
+  # conteneur (sans git, d'où --hors-depot). Voir docs/postgresql-dev.md.
+  provisionnement:
+    build: ./backend
+    profiles: ["outils"]
+    command:
+      - python
+      - scripts/provisionner_postgresql.py
+      - --sortie
+      - /secrets/provisionnement.env
+      - --sortie-services
+      - /secrets
+      - --hors-depot
+      - --hote
+      - postgres
+      - --port
+      - "5432"
+      - --base
+      - hippique
+    init: true
+    env_file:
+      - path: secrets/postgresql/admin.env
+        required: true
+    volumes:
+      - ./secrets/postgresql:/secrets
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  hippique_pgdata:
+  hippique_sauvegardes:

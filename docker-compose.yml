@@ -1,6 +1,22 @@
+# Déploiement SQLite (mode par défaut). Le mode PostgreSQL ajoute le fichier
+# docker-compose.postgresql.yml par COMPOSE_FILE (story 7.2-B2b, voir
+# docs/postgresql-dev.md) ; ce fichier-ci ne change pas de mode.
+#
+# Durcissement commun (story 7.2-B2b), sans effet sur les données :
+# - `init: true` : tini en PID 1 relaie SIGTERM ; un processus Python en PID 1
+#   sans gestionnaire l'ignore et finit tué (code 137) au bout du délai ;
+# - `stop_grace_period: 20s` ;
+# - limites mémoire mesurées à la répétition de la bascule
+#   (docs/bascule-postgresql.md §2) ; `rebuild` sans limite ;
+# - healthchecks : `/health` pour l'api, battement (app/jobs/battement.py)
+#   pour les boucles. Un échec marque le conteneur `unhealthy`, sans
+#   redémarrage.
 services:
   api:
     build: ./backend
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 512m
     ports:
       # Story 7.8 : IPv4 uniquement -- la liste blanche hôte (iptables,
       # deploy/firewall/) ne filtre pas IPv6 ; publier aussi sur [::] la
@@ -16,19 +32,39 @@ services:
         required: false
     volumes:
       - hippique_data:/app/data
+    # /health est exempté du secret d'accès (story 7.8). La migration du
+    # démarrage passe avant uvicorn : start_period large. Sur SQLite, elle
+    # copie d'abord la base (.bak) ; sur PostgreSQL, pas encore de sauvegarde
+    # avant migration (deferred-work, après 7.2-B2b).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
     restart: unless-stopped
 
   ingestion:
     build: ./backend
     command: ["python", "-m", "app.jobs.scheduler"]
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 384m
     environment:
       - DATABASE_URL=sqlite:////app/data/hippique.db
+      - APP_ENV=production
       - INGEST_HOUR=6
     env_file:
       - path: .env
         required: false
     volumes:
       - hippique_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.jobs.battement", "--age-max", "3600"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
     restart: unless-stopped
 
   # Instantanés de cotes à H-60, H-30, H-10 et H-2 : service à part pour que
@@ -36,14 +72,24 @@ services:
   cotes:
     build: ./backend
     command: ["python", "-m", "app.jobs.cotes_instantanees"]
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 256m
     environment:
       - DATABASE_URL=sqlite:////app/data/hippique.db
+      - APP_ENV=production
       - COTES_POLL_SECONDS=30
     env_file:
       - path: .env
         required: false
     volumes:
       - hippique_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.jobs.battement", "--age-max", "600"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
     restart: unless-stopped
 
   # Pronostics du modèle ML (variante "ml") : matin à PRONOSTICS_HEURE, puis
@@ -53,8 +99,12 @@ services:
   pronostics:
     build: ./backend
     command: ["python", "-m", "app.jobs.pronostics_ml"]
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 640m
     environment:
       - DATABASE_URL=sqlite:////app/data/hippique.db
+      - APP_ENV=production
       - PRONOSTICS_HEURE=7
       - PRONOSTICS_POLL_SECONDS=30
       # Bilan de la veille face au marché : /app/data/bilans/bilan_<veille>.md
@@ -66,16 +116,26 @@ services:
       - hippique_data:/app/data
       - ./ml/runs/2026-11-16:/app/modele/fondamental:ro
       - ./ml/runs/2026-11-16-combine:/app/modele/combine:ro
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.jobs.battement", "--age-max", "1800"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
     restart: unless-stopped
 
   # File de reconstruction de l'historique turfinfo : reprend seule après un
   # redémarrage du PC ou de Docker (jours complets sautés), puis reste au
   # repos une fois terminée (marqueur /app/data/rebuild_file_terminee).
+  # Ni limite mémoire ni battement (file shell, puis `sleep infinity`).
   rebuild:
     build: ./backend
     command: ["sh", "/app/app/jobs/rebuild_file.sh"]
+    init: true
+    stop_grace_period: 20s
     environment:
       - DATABASE_URL=sqlite:////app/data/hippique.db
+      - APP_ENV=production
       - PMU_REQUEST_DELAY=2
       - PMU_REQUEST_JITTER=2
       - PMU_REQUEST_TIMEOUT=45

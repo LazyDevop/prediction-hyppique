@@ -11,7 +11,8 @@ prouve la sauvegarde par ses contrôles.
 - Image : `backend/Dockerfile.sauvegarde` (code de l'application, `postgresql-client-17`,
   `age`, `rclone`, versions épinglées ; base `python:3.12-slim-trixie`,
   **amd64 seulement** : arm64 est en deferred-work).
-- Planification et service `postgres` du compose : story 7.2-B2b (pas ici).
+- Planification (story 7.2-B2b) : service `sauvegarde` du compose PostgreSQL,
+  boucle `python -m app.jobs.sauvegarde_quotidienne` (section « Planification »).
 
 ## Objectifs
 
@@ -66,8 +67,10 @@ age-keygen -y prediction-sauvegarde.age > prediction-sauvegarde.pub   # clé pub
 
 ## Configuration (variables seulement)
 
-Un fichier `.env.*` ignoré par git, chargé dans l'environnement du job (story
-7.2-B2b : `env_file` du compose). Noms seulement ici, jamais de valeur :
+Des fichiers ignorés par git, chargés dans l'environnement du job (story
+7.2-B2b : `env_file` du service `sauvegarde`, `secrets/postgresql/sauvegarde.env`
+pour l'URL, `secrets/sauvegarde/rclone.env` pour rclone et
+`SAUVEGARDE_DISTANT`). Noms seulement ici, jamais de valeur :
 
 | Variable | Rôle |
 |---|---|
@@ -78,6 +81,8 @@ Un fichier `.env.*` ignoré par git, chargé dans l'environnement du job (story
 | `SAUVEGARDE_DELAI_MAX_S` | durée maximale de `pg_dump \| age` (défaut 7200) ; au-delà, les deux processus sont arrêtés, code 1 |
 | `SAUVEGARDE_ESPACE_MINIMAL_OCTETS` | espace libre exigé avant la première sauvegarde locale (défaut 1 Gio) ; ensuite 2 × la taille de la dernière |
 | `RCLONE_CONFIG_<REMOTE>_TYPE`, `_PROVIDER`, `_ENDPOINT`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION`, `_NO_CHECK_BUCKET` | identifiants rclone, par l'environnement seulement (aucun `rclone.conf`) |
+| `SAUVEGARDE_HEURE` | heure UTC de la sauvegarde quotidienne, 0 à 23 (défaut 2 ; boucle 7.2-B2b, interpolée par le compose) |
+| `SAUVEGARDE_REESSAI_S` | délai entre deux essais après un échec, jusqu'à minuit UTC, 60 à 86 400 (défaut 3600 ; boucle 7.2-B2b) |
 
 Chaque sous-processus reçoit un environnement minimal : `pg_dump` les seules
 variables libpq tirées de l'URL (et PATH, HOME, LANG) ; `rclone` les seules
@@ -107,6 +112,57 @@ sur `/sauvegardes` doit lui appartenir et être fermé aux autres :
 ```sh
 sudo install -d -o 10001 -m 0700 /srv/sauvegardes
 ```
+
+Avec le compose PostgreSQL (7.2-B2b), `/sauvegardes` est le volume nommé
+`hippique_sauvegardes` : un volume neuf reprend le dossier de l'image
+(uid 10001, 0700), rien à préparer.
+
+## Planification (story 7.2-B2b)
+
+Service `sauvegarde` de `docker-compose.postgresql.yml`
+(`python -m app.jobs.sauvegarde_quotidienne`) : une boucle dans le conteneur,
+ni cron de l'hôte (configuration non versionnée), ni Ofelia (socket Docker,
+équivalent root sur l'hôte).
+
+- Le job ci-dessous est lancé en sous-processus **une fois par jour UTC, à
+  `SAUVEGARDE_HEURE`** (défaut 2 h UTC : après les courses du soir, avant
+  l'ingestion de 6 h UTC). Changer l'heure est « Ask First ».
+- **Rattrapage** : au démarrage, la dernière réussite est la date UTC du plus
+  récent manifeste local (`prediction_<UTC>.json`). Après l'heure, sans
+  manifeste du jour, la sauvegarde part aussitôt ; avec, la boucle attend le
+  lendemain.
+- **Échec** (code ≠ 0) : nouvel essai toutes les `SAUVEGARDE_REESSAI_S`
+  (défaut 3600 s) jusqu'à minuit UTC, puis l'heure normale du lendemain. Un
+  échec qui laisse un manifeste local (copie distante en échec) compte comme
+  fait au prochain redémarrage ; le job suivant rattrape la copie distante.
+- **Battement** à chaque tour (au plus 60 s, pendant l'attente comme pendant
+  le job) ; healthcheck `--age-max 7200`. Seule une boucle **bloquée** (plus
+  de battement) rend le conteneur `unhealthy`. Une sauvegarde **en échec ne
+  le rend pas** `unhealthy` : la boucle continue de battre et réessaie ;
+  l'échec n'est visible que dans les journaux (pas d'alerte :
+  deferred-work).
+- **Dépendance** : `sauvegarde` n'attend que `postgres` sain, pas l'api. Sur
+  un volume neuf, le premier rattrapage peut donc partir avant que l'api
+  ait migré la base. S'il échoue (base pas encore prête), il réessaie 1 h
+  plus tard : c'est attendu. S'il réussit sur une base vide, c'est la
+  sauvegarde du jour ; la suivante part le lendemain à l'heure.
+- **Horloge** : un manifeste local daté après aujourd'hui (horloge décalée,
+  fichier restauré) est signalé et ignoré pour la planification.
+- **Arrêt** : `init: true` relaie SIGTERM à la boucle, qui envoie SIGINT au
+  job en cours (verrou libéré, `pg_dump | age` arrêtés ; `.partiel`
+  nettoyés à la passe suivante), puis kill après 15 s.
+- Décisions : `prochaine_action(maintenant, reussie_le, heure, echec_le,
+  reessai_s)`, fonction pure testée (`tests/test_sauvegarde_quotidienne.py`).
+
+```sh
+docker compose logs sauvegarde                        # « Sauvegarde du <jour> réussie »
+docker compose exec sauvegarde ls -l /sauvegardes     # paires .dump.age + .json
+```
+
+Clé publique : `secrets/sauvegarde/sauvegarde.pub` (mode 0644, lisible par
+l'uid 10001), montée en lecture seule sur `/cles/sauvegarde.pub` ; un
+fichier absent fait échouer le démarrage du service (jamais de dossier créé
+à sa place).
 
 ## Le job
 
@@ -376,9 +432,10 @@ docker run --rm --network <réseau du point S3 et de l'instance> --add-host host
 - **Authenticité** : le SHA-256 du manifeste ne détecte que la corruption
   accidentelle ; un accès en écriture au bucket permet de remplacer la paire.
   Signature hors ligne : deferred-work.
-- **Pas d'alerte** : un échec du job n'est visible que dans ses journaux et
-  son code de sortie ; surveillance de fraîcheur et alerte avec 7.2-B2b
-  (deferred-work).
+- **Pas d'alerte** : un échec du job n'est visible que dans ses journaux
+  (le conteneur reste `healthy`) ; seul un blocage de la boucle le rend
+  `unhealthy` (7.2-B2b) ;
+  surveillance de fraîcheur et alerte : deferred-work.
 
 ## Image : versions épinglées et mise à jour
 
