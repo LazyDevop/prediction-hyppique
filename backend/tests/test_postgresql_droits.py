@@ -4,8 +4,11 @@ Une ligne de la matrice I/O de la spec par test (voir
 _bmad-output/implementation-artifacts/spec-7-2a-postgresql-schemas-roles.md).
 Les rôles sont endossés par `SET ROLE` depuis le super-utilisateur de
 TEST_POSTGRES_URL : la RLS s'applique alors (le rôle endossé n'est ni
-super-utilisateur ni propriétaire des tables). Sans TEST_POSTGRES_URL, tout
-le module est ignoré, avec la raison (docs/postgresql-dev.md)."""
+super-utilisateur ni propriétaire des tables). Depuis la story 7.2-B1, les
+tables appartiennent à `role_proprietaire`, lui aussi soumis à la RLS forcée
+(révision 0005). Les vrais utilisateurs LOGIN sont dans
+test_postgresql_comptes.py. Sans TEST_POSTGRES_URL, tout le module est
+ignoré, avec la raison (docs/postgresql-dev.md)."""
 
 import os
 from datetime import date, datetime, timezone
@@ -13,6 +16,7 @@ from datetime import date, datetime, timezone
 import pytest
 from alembic import command
 from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 import conftest
@@ -25,6 +29,7 @@ from app.engine.scoring import HorseAnalysis
 pytestmark = pytest.mark.skipif(not conftest.postgres_actif(), reason=conftest.RAISON_SANS_POSTGRES)
 
 ROLES = ("role_ingestion", "role_cotes", "role_pronostics", "role_api", "role_backoffice")
+PROPRIETAIRE = "role_proprietaire"
 TABLES = ("chevaux", "cotes_instantanees", "courses", "participations", "performances_historiques",
           "prediction_chevaux", "prediction_runs")
 TABLES_JAMAIS_REECRITES = ("prediction_runs", "prediction_chevaux", "cotes_instantanees")
@@ -42,7 +47,8 @@ def url(tmp_path):
 
 @pytest.fixture
 def proprietaire(url):
-    """Moteur du super-utilisateur (propriétaire des tables, hors RLS)."""
+    """Moteur du super-utilisateur (hors RLS ; les tables appartiennent à
+    `role_proprietaire`, endossé par `SET LOCAL ROLE`)."""
     engine = creer_moteur(url)
     yield engine
     engine.dispose()
@@ -99,7 +105,7 @@ def refuse(engine, role: str, sql: str, **parametres) -> str:
 
 
 def _run(engine, variante: str) -> int:
-    """Run inséré par le propriétaire (hors RLS)."""
+    """Run inséré par le super-utilisateur (hors RLS)."""
     with engine.begin() as connexion:
         return connexion.execute(text(
             "INSERT INTO courses.prediction_runs (course_id, cree_le, variante, degradee, manques) "
@@ -125,23 +131,40 @@ def test_upgrade_cree_schemas_tables_roles_et_politiques(proprietaire):
         vides = connexion.execute(text(
             "SELECT count(*) FROM pg_tables WHERE schemaname IN ('comptes', 'audit')")).scalar()
         roles = {r[0]: r[1] for r in connexion.execute(text(
-            "SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = ANY(:r)"), {"r": list(ROLES)})}
-        rls = {r[0] for r in connexion.execute(text(
-            "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = ANY(:r)"), {"r": list(ROLES) + [PROPRIETAIRE]})}
+        rls = {r[0]: r[1] for r in connexion.execute(text(
+            "SELECT relname, relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
             "WHERE n.nspname = 'courses' AND c.relrowsecurity"))}
         version = connexion.execute(text(
             "SELECT table_schema FROM information_schema.tables WHERE table_name = 'alembic_version'")).scalar()
     assert schemas == set(SCHEMAS)
     assert tuple(tables) == TABLES
     assert vides == 0
-    assert roles == {role: False for role in ROLES}  # NOLOGIN
-    assert rls == {"prediction_runs", "prediction_chevaux"}
+    assert roles == {role: False for role in ROLES + (PROPRIETAIRE,)}  # NOLOGIN
+    # Forcée : le propriétaire y est soumis (0005).
+    assert rls == {table: True for table in TABLES_JAMAIS_REECRITES}
     assert version == "public"
     assert migration.etat_base(proprietaire) == migration.A_JOUR
     assert migration.compter_lignes(proprietaire) == {f"courses.{table}": 0 for table in TABLES}
 
 
-def test_downgrade_puis_upgrade(url, proprietaire):
+@pytest.fixture
+def roles_avec_membres():
+    """Un membre dans chacun des cinq rôles, comme en production (les
+    utilisateurs LOGIN). Sinon le downgrade de 0002, exécuté sous
+    `role_proprietaire` (sans CREATEROLE), tenterait DROP ROLE et serait
+    refusé ; la suppression des rôles relève du script de provisionnement."""
+    membre = f"membre_7_2b1_{os.getpid()}"
+    admin = conftest._moteur_admin()
+    with admin.connect() as connexion:
+        connexion.execute(text(f"DROP ROLE IF EXISTS {membre}"))
+        connexion.execute(text(f"CREATE ROLE {membre} NOLOGIN IN ROLE {', '.join(ROLES)}"))
+    yield membre
+    with admin.connect() as connexion:
+        connexion.execute(text(f"DROP ROLE IF EXISTS {membre}"))
+
+
+def test_downgrade_puis_upgrade(url, proprietaire, roles_avec_membres):
     config = migration.config_alembic(url)
     command.downgrade(config, migration.REVISION_BASELINE)
     with proprietaire.connect() as connexion:
@@ -160,7 +183,7 @@ def test_compter_lignes_couvre_les_trois_schemas(proprietaire):
     assert "comptes.essai" in migration.tables_applicatives(proprietaire)
 
 
-def test_downgrade_garde_un_role_qui_a_des_membres(url, proprietaire):
+def test_downgrade_garde_un_role_qui_a_des_membres(url, proprietaire, roles_avec_membres):
     membre = f"membre_7_2a_{os.getpid()}"
     with proprietaire.begin() as connexion:
         connexion.execute(text(f"DROP ROLE IF EXISTS {membre}"))
@@ -495,20 +518,183 @@ def test_aucun_role_applicatif_ne_contourne_la_rls(proprietaire, role):
     assert groupes == 0
 
 
+# -- propriétaire soumis à la RLS forcée (révision 0005, anomalie E1)
+
+def _instantane(engine) -> int:
+    with engine.begin() as connexion:
+        return connexion.execute(text(
+            "INSERT INTO courses.cotes_instantanees (course_id, participation_id, num_pmu, cible_minutes, pris_le, "
+            "cote_direct) SELECT course_id, id, num_pmu, 60, now(), 2.5 FROM courses.participations "
+            "ORDER BY id LIMIT 1 RETURNING id")).scalar_one()
+
+
+REECRITURES = (
+    ("UPDATE courses.prediction_runs SET variante = 'app', en_evaluation = false", "prediction_runs"),
+    ("DELETE FROM courses.prediction_runs", "prediction_runs"),
+    ("UPDATE courses.prediction_chevaux SET probabilite = 0.99", "prediction_chevaux"),
+    ("DELETE FROM courses.prediction_chevaux", "prediction_chevaux"),
+    ("UPDATE courses.cotes_instantanees SET cote_direct = 99.0", "cotes_instantanees"),
+    ("DELETE FROM courses.cotes_instantanees", "cotes_instantanees"),
+)
+
+
+def _contenu(engine):
+    with engine.connect() as connexion:
+        return {table: connexion.execute(text(f"SELECT * FROM courses.{table} ORDER BY id")).all()
+                for table in TABLES_JAMAIS_REECRITES}
+
+
+@pytest.mark.parametrize("sql, table", REECRITURES)
+def test_le_proprietaire_ne_reecrit_ni_ne_supprime_un_pronostic_publie(proprietaire, course, sql, table):
+    """E1 : sous `role_proprietaire`, UPDATE et DELETE n'atteignent aucune
+    ligne (RLS forcée, aucune politique UPDATE ni DELETE)."""
+    _run_et_cheval(proprietaire, "role_pronostics", "ml")
+    _instantane(proprietaire)
+    avant = _contenu(proprietaire)
+    assert all(avant[t] for t in TABLES_JAMAIS_REECRITES)
+
+    assert executer(proprietaire, PROPRIETAIRE, sql).rowcount == 0
+
+    assert _contenu(proprietaire) == avant
+
+
+def test_le_proprietaire_copie_insere_et_lit(proprietaire, course):
+    """La copie depuis SQLite (7.2-B3) écrit sous `role_proprietaire`."""
+    with proprietaire.begin() as connexion:
+        connexion.execute(text(f"SET LOCAL ROLE {PROPRIETAIRE}"))
+        run_id = connexion.execute(text(INSERER_RUN + " RETURNING id"), {"v": "ml"}).scalar_one()
+        connexion.execute(text(INSERER_CHEVAL), {"r": run_id})
+        connexion.execute(text(
+            "INSERT INTO courses.cotes_instantanees (course_id, participation_id, num_pmu, cible_minutes, pris_le) "
+            "SELECT course_id, id, num_pmu, 60, now() FROM courses.participations ORDER BY id LIMIT 1"))
+        lus = [connexion.execute(text(f"SELECT count(*) FROM courses.{t}")).scalar() for t in TABLES_JAMAIS_REECRITES]
+    assert lus == [1, 1, 1]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_rls_des_instantanes_de_cotes(proprietaire, course, role):
+    """Lecture pour les cinq rôles, insertion pour role_cotes seul (droit et
+    politique), constatées par de vraies écritures."""
+    _instantane(proprietaire)
+    assert executer(proprietaire, role, "SELECT count(*) FROM courses.cotes_instantanees").scalar() == 1
+    inserer = ("INSERT INTO courses.cotes_instantanees (course_id, participation_id, num_pmu, cible_minutes, pris_le) "
+               "SELECT course_id, id, num_pmu, 30, now() FROM courses.participations ORDER BY id LIMIT 1")
+    if role == "role_cotes":
+        assert executer(proprietaire, role, inserer).rowcount == 1
+    else:
+        refuse(proprietaire, role, inserer)
+    with proprietaire.connect() as connexion:
+        politiques = {nom: (cmd, sorted(roles)) for nom, cmd, roles in connexion.execute(text(
+            "SELECT policyname, cmd, roles::text[] FROM pg_policies WHERE tablename = 'cotes_instantanees' "
+            "AND schemaname = 'courses'"))}
+    assert politiques == {
+        "lecture": ("SELECT", sorted(ROLES)),
+        "insertion_role_cotes": ("INSERT", ["role_cotes"]),
+        "proprietaire_lecture": ("SELECT", [PROPRIETAIRE]),
+        "proprietaire_insertion": ("INSERT", [PROPRIETAIRE]),
+    }
+
+
+def test_tout_objet_appartient_a_role_proprietaire(proprietaire):
+    """Tables, séquences, vues, fonctions et schémas : `role_proprietaire`
+    (SET ROLE d'alembic/env.py) ; les droits par défaut de 0002 suivent ce
+    rôle (anomalie M1)."""
+    with proprietaire.connect() as connexion:
+        objets = connexion.execute(text(
+            "SELECT n.nspname || '.' || c.relname, pg_get_userbyid(c.relowner) FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname IN ('courses', 'comptes', 'audit') AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f') "
+            "UNION ALL SELECT n.nspname || '.' || p.proname, pg_get_userbyid(p.proowner) FROM pg_proc p "
+            "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('courses', 'comptes', 'audit') "
+            "UNION ALL SELECT nspname, pg_get_userbyid(nspowner) FROM pg_namespace "
+            "WHERE nspname IN ('courses', 'comptes', 'audit') "
+            "UNION ALL SELECT 'public.alembic_version', tableowner FROM pg_tables "
+            "WHERE schemaname = 'public' AND tablename = 'alembic_version' "
+            "UNION ALL SELECT 'base', pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()"
+        )).all()
+        droits_par_defaut = connexion.execute(text(
+            "SELECT DISTINCT pg_get_userbyid(defaclrole) FROM pg_default_acl")).scalars().all()
+        sequences = connexion.execute(text(
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'courses' AND c.relkind = 'S'")).scalar()
+        attributs = connexion.execute(text(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = :r"
+        ), {"r": PROPRIETAIRE}).one()
+    assert len(objets) > len(TABLES) + sequences
+    assert {nom: proprietaire for nom, proprietaire in objets if proprietaire != PROPRIETAIRE} == {}
+    assert droits_par_defaut == [PROPRIETAIRE]
+    assert tuple(attributs) == (False, False, False, False, False)
+
+
+def test_0005_refusee_si_un_objet_appartient_a_un_autre_role(url, proprietaire):
+    config = migration.config_alembic(url)
+    command.downgrade(config, "0004_instants_timestamptz")
+    with proprietaire.begin() as connexion:
+        connexion.execute(text("ALTER TABLE courses.chevaux OWNER TO role_backoffice"))
+    with pytest.raises(DBAPIError, match="courses.chevaux \\(role_backoffice\\)") as erreur:
+        command.upgrade(config, "head")
+    assert "REASSIGN OWNED BY" in str(erreur.value)
+    assert migration.revision_base(proprietaire) == "0004_instants_timestamptz"
+
+
+@pytest.mark.parametrize("objet", ["schéma comptes", "public.alembic_version"])
+def test_0005_refusee_si_un_schema_ou_la_table_de_version_appartient_a_un_autre_role(url, proprietaire, objet):
+    config = migration.config_alembic(url)
+    command.downgrade(config, "0004_instants_timestamptz")
+    cible = "SCHEMA comptes" if objet.startswith("schéma") else "TABLE public.alembic_version"
+    with proprietaire.begin() as connexion:
+        connexion.execute(text(f"ALTER {cible} OWNER TO role_backoffice"))
+        if cible.startswith("TABLE"):
+            # Sinon Alembic, sous role_proprietaire, ne lirait même pas la révision.
+            connexion.execute(text("GRANT ALL ON public.alembic_version TO role_proprietaire"))
+    with pytest.raises(DBAPIError, match=f"{objet} \\(role_backoffice\\)"):
+        command.upgrade(config, "head")
+
+
+def test_0005_refusee_si_des_droits_par_defaut_viennent_d_un_autre_role(url, proprietaire):
+    """Base migrée sous 7.2-A par un autre utilisateur : ses ALTER DEFAULT
+    PRIVILEGES ne valent pas pour les tables de role_proprietaire."""
+    config = migration.config_alembic(url)
+    command.downgrade(config, "0004_instants_timestamptz")
+    with proprietaire.begin() as connexion:
+        connexion.execute(text(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE role_backoffice IN SCHEMA courses GRANT SELECT ON TABLES TO role_api"))
+    with pytest.raises(DBAPIError, match="Droits par défaut d'un autre rôle : role_backoffice sur courses"):
+        command.upgrade(config, "head")
+    assert migration.revision_base(proprietaire) == "0004_instants_timestamptz"
+
+
+def test_0005_downgrade_retire_la_rls_forcee(url, proprietaire, course):
+    config = migration.config_alembic(url)
+    command.downgrade(config, "0004_instants_timestamptz")
+    with proprietaire.connect() as connexion:
+        assert connexion.execute(text(
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'courses' AND (c.relforcerowsecurity OR c.relname = 'cotes_instantanees' "
+            "AND c.relrowsecurity)")).scalar() == 0
+        assert connexion.execute(text(
+            "SELECT count(*) FROM pg_policies WHERE policyname LIKE 'proprietaire%' "
+            "OR tablename = 'cotes_instantanees'")).scalar() == 0
+    command.upgrade(config, "head")
+    assert migration.revision_a_jour(proprietaire)
+
+
 # -- utilisateur de migration et rôles préexistants
 
 def _base_vide() -> str:
     """Base PostgreSQL vide (sans révision), supprimée à la fin du test."""
     nom = f"{conftest.PREFIXE_BASES}vide_{next(conftest._compteur)}"
-    with conftest._moteur_admin().connect() as connexion:
-        connexion.execute(text(f'CREATE DATABASE "{nom}"'))
+    conftest.provisionner_roles()
+    conftest.creer_base_vide_postgres(nom)
     conftest._bases_postgres.append(nom)
     return nom
 
 
 def test_migration_par_un_proprietaire_sans_superuser_ni_createrole():
-    """Les rôles existent déjà (créés une fois) : l'utilisateur de migration,
-    ni super-utilisateur ni CREATEROLE, migre jusqu'à head et possède les tables."""
+    """Les rôles existent déjà (provisionnés une fois) : l'utilisateur de
+    migration, ni super-utilisateur ni CREATEROLE, membre de
+    `role_proprietaire` sans en hériter, migre jusqu'à head ; les tables
+    appartiennent à `role_proprietaire`, pas à lui."""
     import secrets
     from sqlalchemy.engine import make_url
 
@@ -520,7 +706,7 @@ def test_migration_par_un_proprietaire_sans_superuser_ni_createrole():
         connexion.execute(text(f"DROP ROLE IF EXISTS {utilisateur}"))
         connexion.execute(text(
             f"CREATE ROLE {utilisateur} LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD '{mot_de_passe}'"))
-        connexion.execute(text(f'ALTER DATABASE "{nom}" OWNER TO {utilisateur}'))
+        connexion.execute(text(f"GRANT {PROPRIETAIRE} TO {utilisateur} WITH INHERIT FALSE, SET TRUE"))
     url = make_url(conftest.URL_POSTGRES_TEST).set(
         database=nom, username=utilisateur, password=mot_de_passe).render_as_string(hide_password=False)
     try:
@@ -530,9 +716,14 @@ def test_migration_par_un_proprietaire_sans_superuser_ni_createrole():
             proprietaires = connexion.execute(text(
                 "SELECT DISTINCT pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n "
                 "ON n.oid = c.relnamespace WHERE n.nspname = 'courses' AND c.relkind = 'r'")).scalars().all()
-        assert migration.revision_a_jour(engine)
+            # Sans SET ROLE, il n'hérite de rien : pas même la révision.
+            with pytest.raises(DBAPIError):
+                connexion.execute(text("SELECT version_num FROM public.alembic_version"))
         engine.dispose()
-        assert proprietaires == [utilisateur]
+        assert proprietaires == [PROPRIETAIRE]
+        admin_base = creer_moteur(conftest.url_base_postgres(nom))
+        assert migration.revision_a_jour(admin_base)
+        admin_base.dispose()
     finally:
         conftest.supprimer_base_postgres(nom)
         conftest._bases_postgres.remove(nom)
@@ -574,11 +765,21 @@ def test_aucun_acces_a_comptes_ni_audit(proprietaire, role):
 
 # -- démarrage de l'api
 
-def test_demarrage_sur_postgresql_en_retard_refuse_sans_sauvegarde(url, monkeypatch, caplog):
+def _urls_demarrage(monkeypatch, url: str) -> None:
+    """Migration par le super-utilisateur ; api sur la même base sous un
+    autre nom d'utilisateur (exigé par demarrer_api). La garde des comptes
+    est désactivée (échappement de test) : l'URL de l'api n'est jamais
+    ouverte ici, les vrais comptes sont dans test_postgresql_comptes.py."""
+    monkeypatch.setenv("DATABASE_URL_MIGRATION", url)
+    monkeypatch.setenv("DATABASE_URL", make_url(url).set(username="api_user", password="jamais-ouverte")
+                       .render_as_string(hide_password=False))
+
+
+def test_demarrage_sur_postgresql_en_retard_refuse_sans_sauvegarde(url, monkeypatch, caplog, roles_avec_membres):
     from test_migration import Lanceur, demarrer_api
 
     command.downgrade(migration.config_alembic(url), migration.REVISION_BASELINE)
-    monkeypatch.setenv("DATABASE_URL", url)
+    _urls_demarrage(monkeypatch, url)
     lanceur = Lanceur()
 
     assert demarrer_api.main([], lancer=lanceur) == 1
@@ -593,7 +794,7 @@ def test_demarrage_sur_postgresql_en_retard_refuse_sans_sauvegarde(url, monkeypa
 def test_demarrage_sur_postgresql_a_jour_ne_fait_rien(url, monkeypatch):
     from test_migration import Lanceur, demarrer_api
 
-    monkeypatch.setenv("DATABASE_URL", url)
+    _urls_demarrage(monkeypatch, url)
     lanceur = Lanceur()
 
     assert demarrer_api.main([], lancer=lanceur) == 0
@@ -606,7 +807,7 @@ def test_demarrage_sur_base_d_avant_alembic_hors_sqlite_refuse_avant_sauvegarde(
 
     with proprietaire.begin() as connexion:
         connexion.execute(text("DROP TABLE public.alembic_version"))
-    monkeypatch.setenv("DATABASE_URL", url)
+    _urls_demarrage(monkeypatch, url)
     sauvegardes = []
     monkeypatch.setattr(demarrer_api.migration, "sauvegarder", lambda *a: sauvegardes.append(a))
     lanceur = Lanceur()

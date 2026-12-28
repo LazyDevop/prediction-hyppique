@@ -25,11 +25,12 @@ import hmac
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.environnement import ENVIRONNEMENTS_PRODUCTION  # noqa: F401 (réexporté)
+
 NOM_VARIABLE = "ACCES_RESTREINT_SECRET"
 CHEMINS_EXEMPTES = frozenset({"/health"})
 METHODES_EXEMPTEES = frozenset({"GET", "HEAD"})
 LONGUEUR_MIN_PRODUCTION = 16
-ENVIRONNEMENTS_PRODUCTION = frozenset({"production", "prod"})
 _REALM = b'Basic realm="prediction-hyppique"'
 
 

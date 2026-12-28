@@ -920,6 +920,98 @@ def test_ancienne_mise_au_format_egale_head_base_d_avant_les_ajouts(tmp_path):
     head.engine.dispose()
 
 
+# -- Démarrage de l'api sur PostgreSQL : URL de migration et garde (7.2-B1) ----
+
+URL_PG_API = "postgresql+psycopg://api_user:x@127.0.0.1:1/hippique"
+URL_PG_MIGRATION = "postgresql+psycopg://migration_user:y@127.0.0.1:1/hippique"
+
+
+@pytest.mark.parametrize("url_migration, raison", [
+    (None, "DATABASE_URL_MIGRATION absente"),
+    ("", "DATABASE_URL_MIGRATION absente"),
+    (URL_PG_API, "même utilisateur (api_user)"),
+    ("postgresql+psycopg://api_user:autre@127.0.0.1:1/hippique?application_name=m", "même utilisateur (api_user)"),
+    ("postgresql+psycopg://migration_user:y@10.0.0.2:1/hippique", "hôte 10.0.0.2 / 127.0.0.1"),
+    ("postgresql+psycopg://migration_user:y@127.0.0.1:2/hippique", "port 2 / 1"),
+    ("postgresql+psycopg://migration_user:y@127.0.0.1:1/autre", "base autre / hippique"),
+    ("pas une url", "illisible"),
+])
+def test_api_postgresql_url_de_migration_refusee(monkeypatch, caplog, url_migration, raison):
+    monkeypatch.setenv("DATABASE_URL", URL_PG_API)
+    if url_migration is None:
+        monkeypatch.delenv("DATABASE_URL_MIGRATION", raising=False)
+    else:
+        monkeypatch.setenv("DATABASE_URL_MIGRATION", url_migration)
+    preparees = []
+    monkeypatch.setattr(demarrer_api, "preparer_base", preparees.append)
+    lanceur = Lanceur()
+
+    assert demarrer_api.main([], lancer=lanceur) == 1
+
+    assert preparees == [] and lanceur.appels == 0
+    assert raison in caplog.text
+    # Jamais de mot de passe dans le journal.
+    assert ":x@" not in caplog.text and ":y@" not in caplog.text and "autre@" not in caplog.text
+
+
+def test_api_postgresql_migre_avec_l_url_de_migration_puis_garde_avant_uvicorn(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", URL_PG_API)
+    monkeypatch.setenv("DATABASE_URL_MIGRATION", URL_PG_MIGRATION)
+    ordre = []
+    monkeypatch.setattr(demarrer_api, "preparer_base", lambda url: ordre.append(("migration", url)))
+    monkeypatch.setattr(demarrer_api, "verifier_compte_api", lambda url: ordre.append(("garde", url)))
+
+    assert demarrer_api.main([], lancer=lambda: ordre.append(("uvicorn", None))) == 0
+
+    assert ordre == [("migration", URL_PG_MIGRATION), ("garde", URL_PG_API), ("uvicorn", None)]
+
+
+def _refuser(engine):
+    from app.data.comptes_postgresql import CompteRefuse
+
+    raise CompteRefuse("Compte PostgreSQL refusé pour un service : api_user est super-utilisateur")
+
+
+def test_api_compte_refuse_par_la_garde_sans_uvicorn(monkeypatch, tmp_path, caplog):
+    """Le site d'appel de la garde dans demarrer_api (sur SQLite, la garde
+    réelle ne refuse rien : elle est remplacée)."""
+    from app.data import comptes_postgresql
+
+    monkeypatch.setattr(comptes_postgresql, "verifier_compte_service", _refuser)
+    monkeypatch.setenv("DATABASE_URL", creer_base_migree(tmp_path / "hippique.db"))
+    lanceur = Lanceur()
+
+    assert demarrer_api.main([], lancer=lanceur) == 1
+
+    assert lanceur.appels == 0
+    assert "api_user est super-utilisateur ; api non démarrée" in caplog.text
+
+
+def test_base_a_jour_sinon_signaler_appelle_la_garde(monkeypatch, tmp_path, caplog):
+    """Site d'appel de la garde pour tous les services et jobs, sans PostgreSQL."""
+    from app.data import comptes_postgresql
+
+    repository = repository_migre(tmp_path / "hippique.db")
+    monkeypatch.setattr(comptes_postgresql, "verifier_compte_service", _refuser)
+    try:
+        assert not migration.base_a_jour_sinon_signaler(repository)
+        with pytest.raises(SystemExit):
+            migration.exiger_base_a_jour(repository)
+    finally:
+        repository.engine.dispose()
+    assert "api_user est super-utilisateur ; aucune écriture" in caplog.text
+
+
+def test_garde_des_comptes_sans_effet_sur_sqlite(tmp_path, monkeypatch):
+    from app.data.comptes_postgresql import VARIABLE_ECHAPPEMENT
+
+    monkeypatch.delenv(VARIABLE_ECHAPPEMENT, raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    repository = repository_migre(tmp_path / "hippique.db")
+    assert migration.base_a_jour_sinon_signaler(repository)
+    repository.engine.dispose()
+
+
 # -- Sites d'appel de Repository() --------------------------------------------
 
 # Chaque Repository() de l'application, par fichier. Un nouveau site doit
