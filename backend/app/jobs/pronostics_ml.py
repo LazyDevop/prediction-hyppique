@@ -40,10 +40,11 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as heure_du_jour, timedelta, tzinfo
+from datetime import date, datetime, time as heure_du_jour, timedelta, timezone, tzinfo
 from typing import Callable, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
+from app.data.base_donnees import en_utc, maintenant_utc
 from app.data.migration import base_a_jour_sinon_signaler
 from app.data.repository import RAISON_DONNEES_MANQUANTES, RAISON_PARTANTS_MANQUANTS, Repository, version_modele
 from app.jobs import bilan_pronostics
@@ -62,8 +63,9 @@ POLL_DEFAUT_SECONDS = 30.0
 HEURE_DEFAUT = 7
 TOLERANCE_VERIFICATION = 1e-6
 PARIS = ZoneInfo("Europe/Paris")
-# Fuseau de l'horloge naïve (datetime.now, heure_depart) ; None : celui du
-# système (UTC dans le conteneur). Les tests l'injectent.
+# Fuseau d'un instant naïf passé à heure_paris (les horloges et les
+# instants lus en base sont UTC conscients depuis la story 7.2-C) ; None :
+# celui du système. Les tests l'injectent.
 FUSEAU_HORLOGE: Optional[tzinfo] = None
 # Codes de raison d'un pronostic indisponible.
 RAISON_SANS_PARTANT = RAISON_PARTANTS_MANQUANTS
@@ -102,6 +104,7 @@ def _env_heure(nom: str = "PRONOSTICS_HEURE", defaut: int = HEURE_DEFAUT) -> int
 
 POLL_SECONDS = _env_nombre("PRONOSTICS_POLL_SECONDS", POLL_DEFAUT_SECONDS, 1.0, 60.0)
 HEURE = _env_heure()
+# Heure UTC (horloge maintenant_utc ; le bilan lit maintenant.hour), pas l'heure de Paris.
 BILAN_HEURE = _env_heure("BILAN_HEURE", 10)
 DELAI_REESSAI_ETAT = timedelta(minutes=5)
 
@@ -157,10 +160,10 @@ def jour_programme(maintenant: datetime, heure: int) -> date:
 
 def donnees_du_matin(etat: "Etat") -> Optional[datetime]:
     """Données d'un pronostic du matin : historique complet jusqu'au dernier
-    jour de l'état, soit 0 h UTC (naïf) du lendemain."""
+    jour de l'état, soit 0 h UTC (consciente) du lendemain."""
     if etat.dernier_jour is None:
         return None
-    return datetime.combine(etat.dernier_jour + timedelta(days=1), heure_du_jour())
+    return datetime.combine(etat.dernier_jour + timedelta(days=1), heure_du_jour(), tzinfo=timezone.utc)
 
 
 def _cote_stockee(cote) -> Optional[float]:
@@ -262,7 +265,7 @@ def passage(
     horloge: Optional[Callable[[], datetime]] = None,
 ) -> Bilan:
     """Une passe sur le programme de `etat.jour`. `maintenant` et `horloge`
-    sont l'heure locale naïve du conteneur, la même que `heure_depart` ;
+    donnent l'instant UTC conscient, comparable à `heure_depart` lu en base ;
     l'horloge est relue juste avant chaque écriture."""
     horloge = horloge or (lambda: maintenant)
     bilan = Bilan()
@@ -296,7 +299,11 @@ def passage(
                     # Tous non partants : l'instantané a quand même été lu.
                     utilises = utilises or [pris for (_, _, pris) in instantane.values()]
                     donnees_le = max(utilises) if utilises else None
-                    parametres["instantane_pris_le"] = donnees_le.isoformat() if donnees_le else None
+                    # Chaîne inchangée depuis avant la story 7.2-C : UTC naïf,
+                    # sans décalage (paramètres stockés en JSON).
+                    parametres["instantane_pris_le"] = (
+                        en_utc(donnees_le).replace(tzinfo=None).isoformat() if donnees_le else None
+                    )
                     parametres["non_partants"] = non_partants
                 resultat = calculer(modele, etat, course, effectifs, cotes)
                 cree_le = horloge()
@@ -351,7 +358,7 @@ def passage(
 
 def boucle(
     repository: Repository, modele: ModeleML, passages: Optional[int] = None,
-    horloge: Callable[[], datetime] = datetime.now, attendre: Callable[[float], None] = time.sleep,
+    horloge: Callable[[], datetime] = maintenant_utc, attendre: Callable[[float], None] = time.sleep,
     heure: int = HEURE, construire: Callable[[Repository, date], Etat] = construire_etat,
     bilan: Optional[Callable[[Repository, datetime], object]] = None,
 ) -> Optional[Etat]:
@@ -466,7 +473,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if ok else 1
     logger.info("Pronostics ML démarrés : matin à partir de %d h (Europe/Paris), passe toutes les %ss",
                 HEURE, POLL_SECONDS)
-    logger.info("Bilan quotidien des pronostics à partir de %d h dans %s", BILAN_HEURE, bilan_pronostics.DOSSIER_BILANS)
+    logger.info("Bilan quotidien des pronostics à partir de %d h UTC dans %s", BILAN_HEURE, bilan_pronostics.DOSSIER_BILANS)
     boucle(repository, modele, bilan=lambda repo, maintenant: bilan_pronostics.ecrire_si_du(repo, maintenant, BILAN_HEURE))
     return 0
 

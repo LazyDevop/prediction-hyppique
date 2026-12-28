@@ -6,7 +6,7 @@ from datetime import date, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.api import routes_dashboard
 from app.data.pmu_client import CourseInfo, PartantInfo
 from app.engine.scoring import HorseAnalysis
@@ -36,7 +36,7 @@ def repo(monkeypatch):
 
 
 def course_pronostiquee(repo, numero, discipline, gagnant, manques=()):
-    depart = datetime(2026, 10, 18, 15, 0)
+    depart = utc(2026, 10, 18, 15, 0)
     course = repo.upsert_course(CourseInfo(
         date=date(2026, 10, 18), numero_reunion=1, numero_course=numero, hippodrome="X", pays="FRA",
         libelle="Prix", discipline=discipline, discipline_brute=discipline.upper(), distance=1600.0,
@@ -53,7 +53,7 @@ def course_pronostiquee(repo, numero, discipline, gagnant, manques=()):
         course.id,
         [HorseAnalysis(nom="a", num_pmu=1, probabilite=0.7, cote=2.0),
          HorseAnalysis(nom="b", num_pmu=2, probabilite=0.3, cote=3.0)],
-        "live", datetime(2026, 10, 18, 12, 0), list(manques),
+        "live", utc(2026, 10, 18, 12, 0), list(manques),
     )
     for p in partants:
         p.ordre_arrivee = 1 if p.num_pmu == gagnant else 2
@@ -105,15 +105,15 @@ def test_dashboard_data_suivi_du_jour(repo):
     sans_pronostic = repo.upsert_course(CourseInfo(
         date=date(2026, 10, 18), numero_reunion=1, numero_course=3, hippodrome="X", pays="FRA",
         libelle="Prix", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=None,
-        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=datetime(2026, 10, 18, 16, 0),
+        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=utc(2026, 10, 18, 16, 0),
     ))
     en_attente = repo.upsert_course(CourseInfo(
         date=date(2026, 10, 18), numero_reunion=1, numero_course=4, hippodrome="X", pays="FRA",
         libelle="Prix", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=None,
-        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=datetime(2026, 10, 18, 17, 0),
+        corde=None, nb_partants_declares=2, arrivee_definitive=False, heure_depart=utc(2026, 10, 18, 17, 0),
     ))
     repo.save_prediction_run(en_attente.id, [HorseAnalysis(nom="a", num_pmu=1, probabilite=0.5)],
-                             "live", datetime(2026, 10, 18, 12, 0), [])
+                             "live", utc(2026, 10, 18, 12, 0), [])
     assert sans_pronostic.id
 
     suivi = client.get("/dashboard/data", params={"jour": "2026-10-18"}).json()["suivi"]
@@ -127,7 +127,7 @@ def pronostic_app(repo, numero, installation_id, p1, modifiees):
     repo.save_prediction_run(
         course_id,
         [HorseAnalysis(nom="a", num_pmu=1, probabilite=p1), HorseAnalysis(nom="b", num_pmu=2, probabilite=1 - p1)],
-        "app", datetime(2026, 10, 18, 13, 0), [], installation_id=installation_id, donnees_modifiees=modifiees,
+        "app", utc(2026, 10, 18, 13, 0), [], installation_id=installation_id, donnees_modifiees=modifiees,
     )
 
 
@@ -175,21 +175,21 @@ def test_dashboard_data_liste_des_pronostics_du_jour(repo):
     en_attente = repo.upsert_course(CourseInfo(
         date=date(2026, 10, 18), numero_reunion=2, numero_course=3, hippodrome="Y", pays="FRA",
         libelle="Prix", discipline="trot", discipline_brute="ATTELE", distance=2700.0, allocation=None,
-        corde=None, nb_partants_declares=1, arrivee_definitive=False, heure_depart=datetime(2026, 10, 18, 17, 0),
+        corde=None, nb_partants_declares=1, arrivee_definitive=False, heure_depart=utc(2026, 10, 18, 17, 0),
     ))
     repo.save_partants(en_attente.id, [PartantInfo(
         num_pmu=7, nom="Seul", age=4, sexe=None, statut="PARTANT", driver_jockey=None, entraineur=None,
         musique=None, nombre_courses=1, inedit=False, handicap_poids=None, cote_reference=None, cote_direct=None,
         ordre_arrivee=None, incident=None)])
     repo.save_prediction_run(en_attente.id, [HorseAnalysis(nom="s", num_pmu=7, probabilite=0.9)], "live",
-                             datetime(2026, 10, 18, 12, 0), [])
+                             utc(2026, 10, 18, 12, 0), [])
 
     auto = client.get("/dashboard/data", params={"variante": "live", "jour": "2026-10-18"}).json()["pronostics_du_jour"]
     app_ = client.get("/dashboard/data", params={"variante": "app", "jour": "2026-10-18"}).json()["pronostics_du_jour"]
 
     assert [(p["reunion"], p["course"], p["statut"]) for p in auto] == [(1, 1, "top3"), (2, 3, "en_attente")]
     premier = auto[0]
-    assert premier["hippodrome"] == "X" and premier["heure_depart"] == "2026-10-18T15:00:00"
+    assert premier["hippodrome"] == "X" and premier["heure_depart"] == "2026-10-18T15:00:00+00:00"
     assert [(c["num_pmu"], c["nom"]) for c in premier["top3"]] == [(1, "C1-1"), (2, "C1-2")]
     assert premier["top3"][0]["probabilite"] == 0.7
     assert premier["gagnant"] == {"num_pmu": 2, "nom": "C1-2"}
@@ -207,7 +207,7 @@ def test_dashboard_data_evalue_les_paris(repo):
     repo.save_prediction_run(
         course_id,
         [HorseAnalysis(nom="a", num_pmu=1, probabilite=0.7), HorseAnalysis(nom="b", num_pmu=2, probabilite=0.3)],
-        "live", datetime(2026, 10, 18, 13, 0), [],
+        "live", utc(2026, 10, 18, 13, 0), [],
         combinaisons={"couple": {"ordre": [[1, 2]], "desordre": [[1, 2]]}, "trio": vide, "quarte": vide,
                       "quinte": vide, "couple_place": [], "deux_sur_quatre": []},
     )

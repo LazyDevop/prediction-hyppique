@@ -2,12 +2,12 @@ import atexit
 import json
 import os
 import tempfile
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 
 import pytest
 from sqlalchemy.orm import Session
 
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.data.models import PredictionRun
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
 from app.jobs import predict
@@ -69,7 +69,7 @@ def test_predire_courses_a_venir_ne_pronostique_que_les_courses_pas_encore_parti
     passee = ajouter_course(repo, 1, time(11, 0))
     a_venir = ajouter_course(repo, 2, time(15, 0))
     ajouter_course(repo, 3, None)
-    maintenant = datetime.combine(JOUR, time(12, 0))
+    maintenant = datetime.combine(JOUR, time(12, 0), tzinfo=timezone.utc)
 
     predict.predire_courses_a_venir(repo, maintenant)
 
@@ -80,7 +80,7 @@ def test_predire_courses_a_venir_ne_pronostique_que_les_courses_pas_encore_parti
 def test_predire_course_enregistre_des_probabilites_pour_chaque_partant(repo):
     course = ajouter_course(repo, 1, time(15, 0))
 
-    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0)))
+    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0), tzinfo=timezone.utc))
 
     [predite] = repo.courses_evaluables("live")
     assert [c.num_pmu for c in predite.chevaux] == [1, 2]
@@ -97,7 +97,7 @@ def test_predire_course_enregistre_des_probabilites_pour_chaque_partant(repo):
 def test_predire_course_signale_les_donnees_manquantes(repo, discipline, terrain, partants, manques):
     course = ajouter_course(repo, 1, time(15, 0), discipline=discipline, terrain=terrain, partants=partants)
 
-    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0)))
+    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0), tzinfo=timezone.utc))
 
     assert runs(repo)[0][3:] == (bool(manques), manques)
 
@@ -105,7 +105,7 @@ def test_predire_course_signale_les_donnees_manquantes(repo, discipline, terrain
 def test_rejouer_pronostique_toutes_les_courses_du_jour_en_variante_rejeu(repo):
     ajouter_course(repo, 1, time(11, 0))
     ajouter_course(repo, 2, time(15, 0))
-    maintenant = datetime(2026, 10, 19, 9, 0)
+    maintenant = utc(2026, 10, 19, 9, 0)
 
     predict.rejouer(repo, JOUR, maintenant)
 
@@ -121,7 +121,7 @@ def test_rejouer_n_utilise_que_les_performances_anterieures_a_la_course(repo):
                               distance=1600.0, nb_participants=10, rang=1, incident=None, terrain="Bon")],
     })
 
-    predict.rejouer(repo, JOUR, datetime(2026, 10, 19, 9, 0))
+    predict.rejouer(repo, JOUR, utc(2026, 10, 19, 9, 0))
 
     [predite] = repo.courses_evaluables("rejeu")
     assert predite.chevaux[0].probabilite == pytest.approx(predite.chevaux[1].probabilite)
@@ -133,7 +133,7 @@ def test_predire_course_enregistre_toutes_les_sorties_et_permet_d_evaluer_les_pa
     partants = [(1, False, 1), (2, False, 2), (3, False, 4), (4, False, 6), (5, False, 8), (6, False, 9)]
     course = ajouter_course(repo, 1, time(15, 0), partants=partants)
 
-    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0)))
+    predict.predire_course(repo, course, "live", datetime.combine(JOUR, time(12, 0), tzinfo=timezone.utc))
 
     with Session(repo.engine) as session:
         run = session.query(PredictionRun).options(selectinload(PredictionRun.chevaux)).one()

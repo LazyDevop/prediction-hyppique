@@ -2,10 +2,12 @@ from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy import (
-    text, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, MetaData, String, Text,
+    text, Boolean, CheckConstraint, Date, Float, ForeignKey, Index, Integer, MetaData, String, Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.data.base_donnees import InstantUTC
 
 
 # Toutes les tables de courses vivent dans le schéma PostgreSQL `courses`
@@ -30,7 +32,7 @@ class Course(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     date: Mapped[date] = mapped_column(Date, nullable=False)
-    heure_depart: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    heure_depart: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     numero_reunion: Mapped[Optional[int]] = mapped_column(Integer)
     numero_course: Mapped[Optional[int]] = mapped_column(Integer)
     libelle: Mapped[Optional[str]] = mapped_column(String(256))
@@ -77,9 +79,9 @@ class Participation(Base):
     poids: Mapped[Optional[float]] = mapped_column(Float)
     cote_reference: Mapped[Optional[float]] = mapped_column(Float)
     cote_direct: Mapped[Optional[float]] = mapped_column(Float)
-    # Instants des cotes (dateRapport PMU), en UTC naïf.
-    cote_reference_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
-    cote_direct_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # Instants des cotes (dateRapport PMU), en UTC (InstantUTC).
+    cote_reference_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
+    cote_direct_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     rang_arrivee: Mapped[Optional[int]] = mapped_column(Integer)
     incident: Mapped[Optional[str]] = mapped_column(String(16))
     inedit: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -145,7 +147,7 @@ class PredictionRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     course_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.courses.id"), nullable=False, index=True)
-    cree_le: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    cree_le: Mapped[datetime] = mapped_column(InstantUTC, nullable=False)
     variante: Mapped[str] = mapped_column(String(16), nullable=False)
     degradee: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     manques: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
@@ -170,10 +172,10 @@ class PredictionRun(Base):
     modele_version: Mapped[str] = mapped_column(
         String(64), nullable=False, default="inconnue", server_default="inconnue",
     )
-    # Variante "ml" : données connues jusqu'à cet instant (UTC naïf) :
+    # Variante "ml" : données connues jusqu'à cet instant (UTC) :
     # instantané de cotes utilisé, ou 0 h UTC du lendemain du dernier jour
     # d'historique pour le matin.
-    donnees_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    donnees_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     en_evaluation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, server_default="1")
     # "publie", ou "indisponible" : la course n'a pas pu être calculée, avec
     # un code de raison déclaré et aucune ligne de prediction_chevaux.
@@ -220,13 +222,13 @@ class CoteInstantanee(Base):
     participation_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.participations.id"), nullable=False)
     num_pmu: Mapped[Optional[int]] = mapped_column(Integer)
     cible_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
-    # Instant du relevé, en UTC naïf.
-    pris_le: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # Instant du relevé, en UTC.
+    pris_le: Mapped[datetime] = mapped_column(InstantUTC, nullable=False)
     cote_direct: Mapped[Optional[float]] = mapped_column(Float)
-    # dateRapport PMU, en UTC naïf (comme dans Participation).
-    cote_direct_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # dateRapport PMU, en UTC (comme dans Participation).
+    cote_direct_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     cote_reference: Mapped[Optional[float]] = mapped_column(Float)
-    cote_reference_le: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    cote_reference_le: Mapped[Optional[datetime]] = mapped_column(InstantUTC)
     statut: Mapped[Optional[str]] = mapped_column(String(32))
     # JSON des objets bruts dernierRapportDirect et dernierRapportReference
     # (favoris, grossePrise, nombreIndicateurTendance...).

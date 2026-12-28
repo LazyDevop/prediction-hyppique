@@ -21,7 +21,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.data.models import Cheval, CoteInstantanee, Course, Participation, PredictionRun
 from app.data.repository import Repository, version_modele
 from app.jobs import build_features, pronostics_ml
@@ -40,7 +40,7 @@ FEATURES = ["f_nb_courses_connues", "f_taux_victoire_6", "f_age", "f_place_corde
 CATEGORIQUES = ["f_sexe"]
 TEMPERATURE = 0.9
 ALPHA, BETA = 0.4, 0.8
-MATIN_7H = datetime(2026, 11, 14, 7, 0)
+MATIN_7H = utc(2026, 11, 14, 7, 0)
 
 
 # --- modèle --------------------------------------------------------------------
@@ -149,7 +149,7 @@ def historique(repo):
                    finalisee=True)
 
 
-def course_du_jour(repo, numero=1, depart=datetime(2026, 11, 14, 15, 0), noms=NOMS):
+def course_du_jour(repo, numero=1, depart=utc(2026, 11, 14, 15, 0), noms=NOMS):
     return ajouter_course(repo, JOUR, 2, numero, [(i + 1, nom, None, "PARTANT") for i, nom in enumerate(noms)],
                           heure_depart=depart)
 
@@ -161,7 +161,7 @@ def instantane(repo, course_id, cible, cotes, statuts=None):
         for pid, num in session.query(Participation.id, Participation.num_pmu).filter_by(course_id=course_id):
             session.add(CoteInstantanee(
                 course_id=course_id, participation_id=pid, num_pmu=num, cible_minutes=cible,
-                pris_le=datetime(2026, 11, 14, 12, 0), cote_direct=cotes.get(num), statut=statuts.get(num, "PARTANT"),
+                pris_le=utc(2026, 11, 14, 12, 0), cote_direct=cotes.get(num), statut=statuts.get(num, "PARTANT"),
             ))
         session.commit()
 
@@ -198,7 +198,7 @@ def _somme(run):
 # --- matrice I/O ----------------------------------------------------------------
 
 def test_matin_un_pronostic_par_course(repo, modele, etat):
-    ids = [course_du_jour(repo, numero=n, depart=datetime(2026, 11, 14, 13 + n, 0)) for n in range(1, 4)]
+    ids = [course_du_jour(repo, numero=n, depart=utc(2026, 11, 14, 13 + n, 0)) for n in range(1, 4)]
     bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H)
     assert bilan.publies == 3 and bilan.erreurs == 0
     publies = runs(repo)
@@ -213,7 +213,7 @@ def test_matin_un_pronostic_par_course(repo, modele, etat):
         )
         assert run["cree_le"] == MATIN_7H
         assert run["modele_version"] == version_modele(modele.parametres()) and run["statut"] == "publie"
-        assert run["en_evaluation"] is True and run["donnees_le"] == datetime(2026, 11, 14, 0, 0)
+        assert run["en_evaluation"] is True and run["donnees_le"] == utc(2026, 11, 14, 0, 0)
 
 
 def test_horizon_combine_les_cotes(repo, modele, etat):
@@ -221,7 +221,7 @@ def test_horizon_combine_les_cotes(repo, modele, etat):
     pronostics_ml.passage(repo, modele, etat, MATIN_7H)
     cotes = {1: 2.5, 2: 4.0, 3: 6.0, 4: 8.0, 5: 12.0, 6: 20.0}
     instantane(repo, cid, 30, cotes)
-    maintenant = datetime(2026, 11, 14, 14, 31)
+    maintenant = utc(2026, 11, 14, 14, 31)
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant)
     assert bilan.publies == 1
     run = runs(repo, cid)[-1]
@@ -241,7 +241,7 @@ def test_horizon_combine_les_cotes(repo, modele, etat):
 def test_deja_publie_aucun_nouveau_pronostic(repo, modele, etat):
     cid = course_du_jour(repo)
     instantane(repo, cid, 60, {n: 3.0 + n for n in range(1, 7)})
-    maintenant = datetime(2026, 11, 14, 14, 1)
+    maintenant = utc(2026, 11, 14, 14, 1)
     assert pronostics_ml.passage(repo, modele, etat, maintenant).publies == 2  # matin + h60
     assert pronostics_ml.passage(repo, modele, etat, maintenant + timedelta(seconds=30)).publies == 0
     assert [r["horizon"] for r in runs(repo)] == ["matin", "h60"]
@@ -250,7 +250,7 @@ def test_deja_publie_aucun_nouveau_pronostic(repo, modele, etat):
 def test_non_partant_ecarte_et_renormalise(repo, modele, etat):
     cid = course_du_jour(repo)
     instantane(repo, cid, 15, {n: 3.0 + n for n in range(1, 7)}, statuts={5: "NON_PARTANT"})
-    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 46))
+    pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 46))
     h15 = [r for r in runs(repo, cid) if r["horizon"] == "h15"][0]
     assert 5 not in h15["chevaux"] and len(h15["chevaux"]) == 5
     assert _somme(h15) == pytest.approx(1.0, abs=1e-9)
@@ -263,7 +263,7 @@ def test_cotes_incompletes_fondamental_seul(repo, modele, etat, cote_manquante):
     cotes = {n: 3.0 + n for n in range(1, 7)}
     cotes[2] = cote_manquante
     instantane(repo, cid, 10, cotes)
-    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 51))
+    pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 51))
     h10 = [r for r in runs(repo, cid) if r["horizon"] == "h10"][0]
     assert h10["manques"] == ["cotes_incompletes"] and h10["degradee"]
     assert all(p == pf for p, pf, _ in h10["chevaux"].values())
@@ -272,7 +272,7 @@ def test_cotes_incompletes_fondamental_seul(repo, modele, etat, cote_manquante):
 
 
 def test_course_partie_rien_publie(repo, modele, etat):
-    depart = datetime(2026, 11, 14, 15, 0)
+    depart = utc(2026, 11, 14, 15, 0)
     cid = course_du_jour(repo, depart=depart)
     instantane(repo, cid, 10, {n: 3.0 + n for n in range(1, 7)})
     assert pronostics_ml.passage(repo, modele, etat, depart).publies == 0
@@ -283,10 +283,10 @@ def test_course_partie_rien_publie(repo, modele, etat):
 
 def test_reveil_tardif_etat_reconstruit(repo, modele):
     historique(repo)
-    partie = course_du_jour(repo, numero=1, depart=datetime(2026, 11, 14, 14, 0))
-    a_venir = course_du_jour(repo, numero=2, depart=datetime(2026, 11, 14, 16, 0))
+    partie = course_du_jour(repo, numero=1, depart=utc(2026, 11, 14, 14, 0))
+    a_venir = course_du_jour(repo, numero=2, depart=utc(2026, 11, 14, 16, 0))
     attentes = []
-    etat = pronostics_ml.boucle(repo, modele, passages=1, horloge=lambda: datetime(2026, 11, 14, 15, 0),
+    etat = pronostics_ml.boucle(repo, modele, passages=1, horloge=lambda: utc(2026, 11, 14, 15, 0),
                                 attendre=attentes.append, heure=7)
     assert etat.jour == JOUR and etat.dernier_jour == VEILLE
     assert attentes == [pronostics_ml.POLL_SECONDS]
@@ -318,13 +318,13 @@ def test_erreur_sur_une_course_isolee(repo, modele, etat, monkeypatch):
 def test_horizon_manque_journalise_jamais_simule(repo, modele, etat):
     cid = course_du_jour(repo)
     # H-60 sans instantané, fenêtre passée (14 h 05 + 1 min) : manqué, signalé une fois.
-    bilan = pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 6))
+    bilan = pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 6))
     assert bilan.manques == 1 and bilan.publies == 1
-    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 7)).manques == 0
+    assert pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 7)).manques == 0
     # H-30 et H-15 relevés pendant une panne : seul le plus récent est publié.
     instantane(repo, cid, 30, {n: 3.0 + n for n in range(1, 7)})
     instantane(repo, cid, 15, {n: 3.0 + n for n in range(1, 7)})
-    bilan = pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 46))
+    bilan = pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 46))
     assert bilan.publies == 1 and bilan.manques == 1
     assert [r["horizon"] for r in runs(repo, cid)] == ["matin", "h15"]
 
@@ -333,15 +333,19 @@ def test_courses_du_jour_ne_nourrissent_pas_l_etat(repo):
     historique(repo)
     # Une course du jour déjà finalisée : jamais dans l'état du jour.
     ajouter_course(repo, JOUR, 1, 1, [(1, "ALPHA", 1, "PARTANT"), (2, "BETA", 2, "PARTANT")], finalisee=True,
-                   heure_depart=datetime(2026, 11, 14, 12, 0))
+                   heure_depart=utc(2026, 11, 14, 12, 0))
     etat = pronostics_ml.construire_etat(repo, JOUR)
     assert etat.dernier_jour == VEILLE
     assert all(c.nb == 2 for c in etat.constructeur.chevaux.values())
 
 
 def test_jour_programme():
+    # Naïve : lue dans FUSEAU_HORLOGE (Paris, fixture).
     assert pronostics_ml.jour_programme(datetime(2026, 11, 14, 6, 59), 7) == VEILLE
     assert pronostics_ml.jour_programme(datetime(2026, 11, 14, 7, 0), 7) == JOUR
+    # Horloge de production (UTC consciente) : 7 h à Paris = 6 h UTC en hiver.
+    assert pronostics_ml.jour_programme(utc(2026, 11, 14, 5, 59), 7) == VEILLE
+    assert pronostics_ml.jour_programme(utc(2026, 11, 14, 6, 0), 7) == JOUR
 
 
 @pytest.mark.parametrize("utc, attendu", [
@@ -385,7 +389,7 @@ class Horloge:
 
 
 def test_boucle_reconstruit_au_changement_de_programme(repo):
-    horloge = Horloge(datetime(2026, 11, 14, 6, 59))
+    horloge = Horloge(utc(2026, 11, 14, 5, 59))  # 6 h 59 à Paris
     jours = []
 
     def construire(repository, jour):
@@ -698,7 +702,7 @@ def test_course_sans_partant_restant_signalee_une_fois(repo, etat):
     modele = ModeleUniforme()
     cid = course_du_jour(repo, noms=NOMS[:2])
     instantane(repo, cid, 30, {1: 3.0, 2: 4.0}, statuts={1: "NON_PARTANT", 2: "NON_PARTANT"})
-    maintenant = datetime(2026, 11, 14, 14, 31)
+    maintenant = utc(2026, 11, 14, 14, 31)
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant)
     assert (bilan.publies, bilan.sans_partant, bilan.erreurs) == (1, 1, 0)  # le matin publié, h30 indisponible
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant + timedelta(seconds=30))
@@ -707,10 +711,10 @@ def test_course_sans_partant_restant_signalee_une_fois(repo, etat):
     assert [(r["horizon"], r["statut"]) for r in publies] == [("matin", "publie"), ("h30", "indisponible")]
     assert publies[1]["raison_indisponible"] == "partants_manquants" and publies[1]["chevaux"] == {}
     # L'instantané a bien été lu : sa date reste la date des données.
-    assert publies[1]["donnees_le"] == datetime(2026, 11, 14, 12, 0)
+    assert publies[1]["donnees_le"] == utc(2026, 11, 14, 12, 0)
     # Tous non partants en base aussi : matin indisponible, signalé une fois.
     autre = ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT")],
-                           heure_depart=datetime(2026, 11, 14, 16, 0))
+                           heure_depart=utc(2026, 11, 14, 16, 0))
     bilan = pronostics_ml.passage(repo, modele, etat, maintenant + timedelta(minutes=1))
     assert (bilan.sans_partant, bilan.erreurs) == (1, 0)
     assert [(r["horizon"], r["statut"]) for r in runs(repo, autre)] == [("matin", "indisponible")]
@@ -719,10 +723,10 @@ def test_course_sans_partant_restant_signalee_une_fois(repo, etat):
 def test_h60_puis_h30_au_fil_du_temps(repo, modele, etat):
     cid = course_du_jour(repo)
     instantane(repo, cid, 60, {n: 3.0 + n for n in range(1, 7)})
-    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 1)).publies == 2
-    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 20)).publies == 0
+    assert pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 1)).publies == 2
+    assert pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 20)).publies == 0
     instantane(repo, cid, 30, {n: 10.0 - n for n in range(1, 7)}, statuts={4: "NON_PARTANT"})
-    bilan = pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 31))
+    bilan = pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 31))
     assert bilan.publies == 1 and bilan.manques == 0
     publies = runs(repo, cid)
     assert [r["horizon"] for r in publies] == ["matin", "h60", "h30"]
@@ -802,10 +806,10 @@ def test_course_jamais_calculable_indisponible_a_la_derniere_passe(repo, etat, m
 
     monkeypatch.setattr(pronostics_ml, "lire_courses_du_jour", sans_participation)
     modele = ModeleUniforme()
-    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 55)).publies == 0
+    assert pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 55)).publies == 0
     assert runs(repo) == []
 
-    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 59))
+    pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 59))
 
     assert [(r["horizon"], r["statut"], r["raison_indisponible"]) for r in runs(repo, cid)] == [
         ("matin", "indisponible", "donnees_manquantes")]
@@ -837,7 +841,7 @@ def test_course_sans_participation_rien_ecrit_et_retentee(repo, etat, monkeypatc
 
 def test_indisponible_ecriture_concurrente_comptee_et_journalisee(repo, etat, monkeypatch, caplog):
     ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT"), (2, "BETA", None, "NON_PARTANT")],
-                   heure_depart=datetime(2026, 11, 14, 16, 0))
+                   heure_depart=utc(2026, 11, 14, 16, 0))
     monkeypatch.setattr(repo, "horizons_publies", lambda _cid, _version: set())
     modele = ModeleUniforme()
     with caplog.at_level("INFO"):
@@ -907,21 +911,25 @@ def test_publication_normale_version_donnees_evaluation(repo, etat):
     modele = ModeleUniforme()
     assert pronostics_ml.passage(repo, modele, etat, MATIN_7H).publies == 1
     instantane(repo, cid, 30, {n: 3.0 + n for n in range(1, 7)})
-    assert pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 14, 31)).publies == 1
+    assert pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 14, 31)).publies == 1
     matin, h30 = runs(repo, cid)
     for run in (matin, h30):
         assert run["statut"] == "publie" and run["raison_indisponible"] is None
         assert run["modele_version"] == VERSION_A and run["en_evaluation"] is True
         assert len(run["chevaux"]) == len(NOMS)
     # Matin : historique complet jusqu'à la veille, donc 0 h UTC du jour.
-    assert matin["donnees_le"] == datetime(2026, 11, 14, 0, 0)
+    assert matin["donnees_le"] == utc(2026, 11, 14, 0, 0)
     # Horizon : instant de l'instantané utilisé.
-    assert h30["donnees_le"] == datetime(2026, 11, 14, 12, 0)
+    assert h30["donnees_le"] == utc(2026, 11, 14, 12, 0)
+    # Lu en UTC conscient (story 7.2-C) ; dans les paramètres JSON, la chaîne
+    # garde sa forme d'avant, UTC naïf sans décalage.
+    assert matin["donnees_le"].utcoffset().total_seconds() == 0
+    assert h30["parametres"]["instantane_pris_le"] == "2026-11-14T12:00:00"
 
 
 def test_sans_partant_ligne_indisponible_non_retentee(repo, etat, caplog):
     cid = ajouter_course(repo, JOUR, 3, 1, [(1, "ALPHA", None, "NON_PARTANT"), (2, "BETA", None, "NON_PARTANT")],
-                         heure_depart=datetime(2026, 11, 14, 16, 0))
+                         heure_depart=utc(2026, 11, 14, 16, 0))
     modele = ModeleUniforme()
     with caplog.at_level("WARNING"):
         bilan = pronostics_ml.passage(repo, modele, etat, MATIN_7H)
@@ -934,7 +942,7 @@ def test_sans_partant_ligne_indisponible_non_retentee(repo, etat, caplog):
     assert sum("aucun partant restant" in r.getMessage() for r in caplog.records) == 1
     # Même course, h60 sans partant : une ligne indisponible de plus.
     instantane(repo, cid, 60, {1: 3.0, 2: 4.0}, statuts={1: "NON_PARTANT", 2: "NON_PARTANT"})
-    pronostics_ml.passage(repo, modele, etat, datetime(2026, 11, 14, 15, 1))
+    pronostics_ml.passage(repo, modele, etat, utc(2026, 11, 14, 15, 1))
     assert [(r["horizon"], r["statut"]) for r in runs(repo, cid)] == [
         ("matin", "indisponible"), ("h60", "indisponible")]
 
@@ -1000,7 +1008,7 @@ def test_nouvelle_version_coexiste_et_le_job_republie(repo, etat):
 def test_instantane_manque_journalise_aucune_ligne(repo, etat, caplog):
     cid = course_du_jour(repo)
     with caplog.at_level("WARNING"):
-        bilan = pronostics_ml.passage(repo, ModeleUniforme(), etat, datetime(2026, 11, 14, 14, 6))
+        bilan = pronostics_ml.passage(repo, ModeleUniforme(), etat, utc(2026, 11, 14, 14, 6))
     assert (bilan.publies, bilan.manques) == (1, 1)
     assert [r["horizon"] for r in runs(repo, cid)] == ["matin"]
     assert any("Pronostic h60 manqué" in r.getMessage() for r in caplog.records)

@@ -17,6 +17,8 @@ copie des données, le service `postgres` du compose, les sauvegardes
 | Révision `0002_schemas_roles_droits` | ne fait rien | schémas `comptes` et `audit` (vides), rôles NOLOGIN, droits, RLS |
 | Révision `0003_pronostics_scelles` | ne fait rien | trigger `pronostic_scelle` : aucun cheval ajouté à un run déjà validé |
 | Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | refusée : arrive avec 7.2-B (aucune migration sans sauvegarde) |
+| Instants (`InstantUTC`, story 7.2-C) | `DATETIME`, texte UTC naïf inchangé | `timestamptz`, session en `timezone=UTC` ; lus en UTC conscient sur les deux |
+| Révision `0004_instants_timestamptz` | ne fait rien | huit colonnes `timestamp` → `timestamptz` (`AT TIME ZONE 'UTC'`) |
 
 Toutes les différences de connexion sont dans `backend/app/data/base_donnees.py`
 (`creer_moteur`).
@@ -92,7 +94,7 @@ Constatées sur PostgreSQL 17, pas seulement lues dans le code :
 - **`role_api` et `role_ingestion` peuvent modifier `courses.heure_depart`**
   (mise à jour du programme) : l'heure de gel des pronostics publiés en
   dépend. À surveiller dans le journal d'audit (7.10).
-- **Un pronostic est scellé dès son commit** (révision 0003). La RLS ne
+- **Un pronostic est scellé dès son commit** (révision `0003_pronostics_scelles`). La RLS ne
   vérifiait que la variante du run parent : un rôle pouvait ajouter des
   chevaux à un run déjà publié. Le trigger `pronostic_scelle` refuse toute
   ligne de `prediction_chevaux` dont le run n'a pas été écrit par la

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import Session
 
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.data.models import Course, Participation, PerformanceHistorique
 from app.data.pmu_client import CourseInfo, PartantInfo, PerformancePassee
 from app.data.repository import Repository
@@ -87,8 +87,8 @@ def make_partant_info(**overrides) -> PartantInfo:
         ordre_arrivee=None,
         incident=None,
         raw={},
-        cote_reference_le=datetime(2026, 3, 1, 12, 30),
-        cote_direct_le=datetime(2026, 3, 1, 13, 1),
+        cote_reference_le=utc(2026, 3, 1, 12, 30),
+        cote_direct_le=utc(2026, 3, 1, 13, 1),
     )
     defaults.update(overrides)
     return PartantInfo(**defaults)
@@ -146,8 +146,8 @@ def test_nouveau_jour_stocke_courses_participations_et_historique(repo):
     participations = _participations(repo)
     assert len(participations) == 8
     assert all(p.cote_reference == 4.5 and p.cote_direct == 4.2 for p in participations)
-    assert all(p.cote_reference_le == datetime(2026, 3, 1, 12, 30) for p in participations)
-    assert all(p.cote_direct_le == datetime(2026, 3, 1, 13, 1) for p in participations)
+    assert all(p.cote_reference_le == utc(2026, 3, 1, 12, 30) for p in participations)
+    assert all(p.cote_direct_le == utc(2026, 3, 1, 13, 1) for p in participations)
 
     lignes = _historique(repo)
     assert len(lignes) == 6  # 3 partants effectifs x 2 courses

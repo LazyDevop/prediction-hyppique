@@ -8,7 +8,7 @@ super-utilisateur ni propriétaire des tables). Sans TEST_POSTGRES_URL, tout
 le module est ignoré, avec la raison (docs/postgresql-dev.md)."""
 
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import pytest
 from alembic import command
@@ -228,7 +228,7 @@ def test_post_pronostics_sous_role_api(url, course, monkeypatch):
 
     repository = repository_en_role(url, "role_api")
     monkeypatch.setattr(routes_pronostics, "repository", repository)
-    monkeypatch.setattr(routes_pronostics, "maintenant", lambda: datetime(2026, 12, 24, 12, 0))
+    monkeypatch.setattr(routes_pronostics, "maintenant", lambda: datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc))
     corps = {
         "course_id": course, "installation_id": "3f9a1c2e7b4d4e0f",
         "chevaux": [{"num_pmu": 1, "probabilite": 0.62, "cote": 2.5}, {"num_pmu": 2, "probabilite": 0.38}],

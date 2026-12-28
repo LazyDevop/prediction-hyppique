@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 12:00
-last_updated: 12-24-2026 12:00
+last_updated: 12-24-2026 18:00
 project: prediction-hyppique
 project_key: NOKEY
 tracking_system: file-system
@@ -83,7 +83,7 @@ development_status:
 
   epic-7: in-progress
   7-1-mises-à-jour-du-serveur-sans-perte-de-données-alembic: done  # revue du 2026-12-01 : 9 correctifs appliqués, AC1 vérifié sur une copie de production, 5 points reportés (deferred-work.md)
-  7-2-passer-de-sqlite-à-postgresql: in-progress  # découpée le 2026-12-24 : A (schémas, rôles, tests PG) faite et revue (spec-7-2a) ; B (migration, bascule VPS) et C (timestamptz) dans deferred-work.md
+  7-2-passer-de-sqlite-à-postgresql: in-progress  # découpée le 2026-12-24 : A (schémas, rôles, tests PG, spec-7-2a) et C (timestamptz, spec-7-2c) faites et revues ; reste B (migration, bascule VPS) dans deferred-work.md
   7-3-https-et-origines-autorisées: backlog
   7-4-limitation-du-débit: backlog
   7-5-aucun-secret-dans-les-binaires: backlog

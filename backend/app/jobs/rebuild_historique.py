@@ -22,10 +22,11 @@ import logging
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import List, Optional, Tuple
 
 from app.data import pmu_client
+from app.data.base_donnees import maintenant_utc
 from app.jobs import predict
 from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
@@ -82,7 +83,7 @@ def _traiter_jour(repository: Repository, jour: date, bilan: Bilan, rejouer: boo
     # antérieures à la course. Un échec n'arrête pas la reconstruction.
     if rejouer and recuperees:
         try:
-            predict.rejouer(repository, jour, datetime.now())
+            predict.rejouer(repository, jour, maintenant_utc())
             bilan.jours_rejoues += 1
         except Exception:
             logger.exception("Echec du rejeu du %s", jour)

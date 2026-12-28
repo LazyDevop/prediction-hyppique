@@ -18,7 +18,7 @@ Usage :
     python -m app.jobs.bilan_pronostics --jours 7 --sortie /app/data/bilans
 
 Le service `pronostics` écrit aussi, une fois par jour à partir de
-BILAN_HEURE (10 h par défaut, après l'ingestion des arrivées de la veille),
+BILAN_HEURE (heure UTC, 10 h par défaut, après l'ingestion des arrivées de la veille),
 /app/data/bilans/bilan_<veille>.md : la veille, les 7 derniers jours et le
 cumul depuis le premier pronostic ML. Si des arrivées de la veille manquent,
 il attend jusqu'à BILAN_HEURE + 4 h, puis écrit quand même.

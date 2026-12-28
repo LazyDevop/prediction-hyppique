@@ -4,6 +4,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from app.data.base_donnees import maintenant_utc
 from app.data.migration import attendre_base_a_jour
 from app.data.repository import Repository
 from app.jobs.ingest_daily import rafraichir_terrains_du_jour, run
@@ -11,6 +12,7 @@ from app.jobs.predict import predire_courses_a_venir
 
 logger = logging.getLogger(__name__)
 
+# Heure UTC (horloge maintenant_utc, comme le conteneur), pas l'heure de Paris.
 RUN_HOUR = int(os.environ.get("INGEST_HOUR", "6"))
 CHECK_INTERVAL_SECONDS = 60
 TERRAIN_REFRESH_INTERVAL = timedelta(hours=1)
@@ -42,13 +44,13 @@ def main(attendre=time.sleep) -> None:
     last_attempt: Optional[datetime] = None
     last_terrain_refresh: Optional[datetime] = None
 
-    logger.info("Scheduler démarré, ingestion quotidienne à %dh", RUN_HOUR)
+    logger.info("Scheduler démarré, ingestion quotidienne à %dh UTC", RUN_HOUR)
 
     # Ingestion immédiate au démarrage : la fenêtre horaire quotidienne peut
     # être manquée si la machine est éteinte/en veille à ce moment précis
     # (cas courant pour un usage personnel) — ne pas en dépendre uniquement.
     try:
-        last_attempt = datetime.now()
+        last_attempt = maintenant_utc()
         today = last_attempt.date()
         run(repository, today)
         last_run = today
@@ -57,7 +59,7 @@ def main(attendre=time.sleep) -> None:
 
     while True:
         attendre_base_a_jour(repository, attendre)
-        now = datetime.now()
+        now = maintenant_utc()
         if ingestion_due(now, last_run, last_attempt):
             last_attempt = now
             try:

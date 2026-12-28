@@ -14,14 +14,14 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 import conftest
-from conftest import repository_migre
+from conftest import repository_migre, utc
 from app.data import pmu_client
 from app.data.models import CoteInstantanee, Course, Participation
 from app.data.pmu_client import CourseInfo, PartantInfo
 from app.jobs import cotes_instantanees
 
 JOUR = date(2026, 11, 10)
-DEPART = datetime(2026, 11, 10, 15, 0)
+DEPART = utc(2026, 11, 10, 15, 0)
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +56,7 @@ def make_partant(num_pmu, **overrides) -> PartantInfo:
         driver_jockey="J. Dupont", entraineur="P. Martin", musique="1p2p", nombre_courses=10,
         inedit=False, handicap_poids=57.5, cote_reference=4.5, cote_direct=4.2,
         ordre_arrivee=None, incident=None, raw={},
-        cote_reference_le=datetime(2026, 11, 10, 13, 30), cote_direct_le=datetime(2026, 11, 10, 13, 40),
+        cote_reference_le=utc(2026, 11, 10, 13, 30), cote_direct_le=utc(2026, 11, 10, 13, 40),
         rapports_bruts={
             "dernierRapportDirect": {"rapport": 4.2, "favoris": True, "grossePrise": False,
                                      "nombreIndicateurTendance": 2.0},
@@ -104,8 +104,8 @@ def test_cible_due_releve_une_ligne_par_partant(repo):
         participation = session.query(Participation).filter_by(course_id=course.id, num_pmu=1).one()
     assert ligne.course_id == course.id and ligne.participation_id == participation.id
     assert (ligne.cote_direct, ligne.cote_reference) == (4.2, 4.5)
-    assert ligne.cote_direct_le == datetime(2026, 11, 10, 13, 40)
-    assert ligne.cote_reference_le == datetime(2026, 11, 10, 13, 30)
+    assert ligne.cote_direct_le == utc(2026, 11, 10, 13, 40)
+    assert ligne.cote_reference_le == utc(2026, 11, 10, 13, 30)
     assert ligne.statut == "PARTANT"
     assert ligne.pris_le is not None
     brut = json.loads(ligne.brut)
@@ -354,7 +354,7 @@ def test_reponse_vide_comptee_en_erreur_et_retentee(repo):
 
 
 def test_course_apres_minuit_ouverte_la_veille(repo):
-    minuit = datetime(2026, 11, 11, 0, 5)
+    minuit = utc(2026, 11, 11, 0, 5)
     course = repo.upsert_course(CourseInfo(
         date=JOUR, numero_reunion=9, numero_course=1, hippodrome="DEAUVILLE", pays="FRA",
         libelle="Prix Nuit", discipline="plat", discipline_brute="PLAT", distance=1600.0, allocation=20000.0,

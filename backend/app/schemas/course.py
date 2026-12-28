@@ -1,16 +1,11 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field, field_validator
 
-
-def _en_utc(v: Optional[datetime]) -> Optional[datetime]:
-    """Horodatage stocké naïf en UTC : le marquer UTC, avec son décalage."""
-    if v is None:
-        return None
-    if v.tzinfo is None:
-        return v.replace(tzinfo=timezone.utc)
-    return v.astimezone(timezone.utc)
+# Instant servi en UTC, avec son décalage : lu conscient en base
+# (InstantUTC) ; naïf, il est pris pour de l'UTC.
+from app.data.base_donnees import en_utc as _en_utc
 
 
 class ChevalPronosticCourseOut(BaseModel):
@@ -86,12 +81,9 @@ class CourseOut(BaseModel):
     @field_validator("heure_depart")
     @classmethod
     def _marquer_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
-        # Stocké naïf en base mais toujours en UTC (le conteneur backend
-        # tourne en UTC) : le marquer explicitement pour que le client
+        # Toujours servi en UTC avec son décalage, pour que le client
         # convertisse correctement vers son fuseau local.
-        if v is not None and v.tzinfo is None:
-            return v.replace(tzinfo=timezone.utc)
-        return v
+        return _en_utc(v)
 
 
 class PerformanceHistoriqueOut(BaseModel):
@@ -157,7 +149,4 @@ class PronosticPublieOut(BaseModel):
     @field_validator("publie_le")
     @classmethod
     def _marquer_utc(cls, v: datetime) -> datetime:
-        # `cree_le` est stocké naïf en UTC.
-        if v.tzinfo is None:
-            return v.replace(tzinfo=timezone.utc)
-        return v.astimezone(timezone.utc)
+        return _en_utc(v)

@@ -95,18 +95,13 @@ def _epoch_ms_to_date(value: Optional[int]) -> Optional[date]:
     return datetime.fromtimestamp(value / 1000).date()
 
 
-def _epoch_ms_to_datetime(value: Optional[int]) -> Optional[datetime]:
-    if value is None:
-        return None
-    return datetime.fromtimestamp(value / 1000)
-
-
-def _epoch_ms_to_utc_naive(value: Optional[int]) -> Optional[datetime]:
-    """Horodatage d'une cote (dateRapport) : stocké en UTC naïf, indépendant
-    du fuseau de la machine qui ingère."""
+def _epoch_ms_to_instant(value) -> Optional[datetime]:
+    """Instant PMU en millisecondes epoch (heureDepart, dateRapport) : UTC
+    conscient, indépendant du fuseau de la machine qui ingère (AD-12).
+    None si absent ou pas un nombre (booléen, chaîne...)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return datetime.fromtimestamp(value / 1000, tz=timezone.utc).replace(tzinfo=None)
+    return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
 
 
 @dataclass
@@ -146,7 +141,7 @@ class PartantInfo:
     ordre_arrivee: Optional[int]
     incident: Optional[str]
     raw: Dict[str, Any] = field(default_factory=dict)
-    # Instant de chaque cote (dateRapport, UTC naïf) : la cote de référence
+    # Instant de chaque cote (dateRapport, UTC conscient) : la cote de référence
     # est prise ~30 min avant le départ, la cote directe est la cote finale.
     cote_reference_le: Optional[datetime] = None
     cote_direct_le: Optional[datetime] = None
@@ -198,7 +193,7 @@ def get_programme(target_date: date, pays_filter: Optional[str] = "FRA") -> List
                 corde=course.get("corde"),
                 nb_partants_declares=course.get("nombreDeclaresPartants"),
                 arrivee_definitive=bool(course.get("arriveeDefinitive")),
-                heure_depart=_epoch_ms_to_datetime(course.get("heureDepart")),
+                heure_depart=_epoch_ms_to_instant(course.get("heureDepart")),
                 terrain=normaliser_terrain((course.get("penetrometre") or {}).get("intitule")),
             ))
     return courses
@@ -234,8 +229,8 @@ def get_participants(target_date: date, reunion: int, course: int) -> List[Parta
             ordre_arrivee=cheval.get("ordreArrivee"),
             incident=cheval.get("incident"),
             raw=cheval,
-            cote_reference_le=_epoch_ms_to_utc_naive(rapport_ref.get("dateRapport")),
-            cote_direct_le=_epoch_ms_to_utc_naive(rapport_direct.get("dateRapport")),
+            cote_reference_le=_epoch_ms_to_instant(rapport_ref.get("dateRapport")),
+            cote_direct_le=_epoch_ms_to_instant(rapport_direct.get("dateRapport")),
             rapports_bruts={
                 cle: cheval[cle]
                 for cle in ("dernierRapportDirect", "dernierRapportReference")
