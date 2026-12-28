@@ -1,0 +1,87 @@
+# Image du job de sauvegarde PostgreSQL (story 7.2-B2a) et de l'outil de
+# restauration (lancé hors du VPS). Même base et même code que backend/Dockerfile,
+# plus trois binaires à version épinglée :
+# - postgresql-client-17 (PGDG) : pg_dump et pg_restore de la version du serveur ;
+# - age (chiffrement vers une clé publique ; la clé privée n'entre jamais ici) ;
+# - rclone (copie vers un stockage objet compatible S3).
+# Aucun secret dans l'image : URL, clé publique et identifiants rclone
+# arrivent par l'environnement et des fichiers montés au lancement.
+#
+# Image amd64 seulement (la somme de l'archive age arm64 n'est pas vérifiable
+# à ce jour : deferred-work.md).
+#
+# Construire depuis la racine du dépôt :
+#   docker build -f backend/Dockerfile.sauvegarde --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) \
+#     -t prediction-hyppique-sauvegarde backend
+# Base épinglée à Debian trixie (13) : c'est la distribution des paquets
+# PGDG `…pgdg13+1` ; la construction échoue si l'image change de codename.
+FROM python:3.12-slim-trixie
+
+# Versions épinglées. Le dépôt PGDG principal ne garde que la DERNIÈRE version
+# mineure : les précédentes passent sur apt-archive.postgresql.org. Les deux
+# sources sont déclarées (même clé), donc la version épinglée reste
+# installable après la sortie d'une nouvelle mineure ; pour monter de
+# version, changer PG_CLIENT_VERSION (procédure : docs/sauvegarde-postgresql.md).
+ARG PG_CLIENT_VERSION=17.12-1.pgdg13+1
+# Empreinte de la clé de signature PGDG (ACCC4CF8), vérifiée avant usage.
+ARG PGDG_EMPREINTE=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+ARG AGE_VERSION=v1.4.0
+ARG AGE_SHA256=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+ARG RCLONE_VERSION=v1.76.1
+ARG RCLONE_SHA256=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg unzip; \
+    . /etc/os-release; \
+    test "${VERSION_CODENAME}" = trixie; \
+    install -d /usr/share/postgresql-common/pgdg; \
+    curl -fsSL -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc; \
+    empreinte="$(gpg --batch --with-colons --show-keys /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10; exit }')"; \
+    test "${empreinte}" = "${PGDG_EMPREINTE}"; \
+    gpg --batch --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg /tmp/pgdg.asc; \
+    rm -f /tmp/pgdg.asc; \
+    { echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main"; \
+      echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt-archive.postgresql.org/pub/repos/apt trixie-pgdg-archive main"; \
+    } > /etc/apt/sources.list.d/pgdg.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "postgresql-client-17=${PG_CLIENT_VERSION}"; \
+    curl -fsSL -o /tmp/age.tar.gz "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"; \
+    echo "${AGE_SHA256}  /tmp/age.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/age.tar.gz -C /tmp; \
+    install -m 0755 /tmp/age/age /tmp/age/age-keygen /usr/local/bin/; \
+    curl -fsSL -o /tmp/rclone.zip "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip"; \
+    echo "${RCLONE_SHA256}  /tmp/rclone.zip" | sha256sum -c -; \
+    unzip -q /tmp/rclone.zip -d /tmp; \
+    install -m 0755 "/tmp/rclone-${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone; \
+    rm -rf /tmp/age /tmp/age.tar.gz /tmp/rclone.zip "/tmp/rclone-${RCLONE_VERSION}-linux-amd64"; \
+    apt-get purge -y --auto-remove curl gnupg unzip; \
+    rm -rf /var/lib/apt/lists/*; \
+    pg_dump --version; age --version; rclone version | head -n 1
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY alembic.ini .
+COPY alembic ./alembic
+COPY scripts ./scripts
+COPY app ./app
+
+# Commit du code, écrit au manifeste (`outil_commit`) : la restauration d'une
+# sauvegarde d'une autre révision se fait avec le code de ce commit.
+ARG GIT_COMMIT=inconnu
+ENV PYTHONUNBUFFERED=1 \
+    GIT_COMMIT=${GIT_COMMIT} \
+    HOME=/home/sauvegarde
+
+# Utilisateur sans privilège (uid 10001), avec un HOME à lui (cache et
+# configuration de rclone) ; les sauvegardes sont écrites dans /sauvegardes
+# (dossier de l'hôte monté, chown 10001 et 0700), mode 0600.
+RUN useradd --system --uid 10001 --create-home --home-dir /home/sauvegarde --shell /usr/sbin/nologin sauvegarde \
+    && chmod 0700 /home/sauvegarde \
+    && install -d -o sauvegarde -g sauvegarde -m 0700 /sauvegardes
+USER sauvegarde
+
+CMD ["python", "-m", "app.jobs.sauvegarder_postgresql"]

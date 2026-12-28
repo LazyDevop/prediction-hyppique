@@ -9,9 +9,13 @@ moins (options INHERIT et SET des appartenances).
 - Utilisateurs LOGIN (mêmes attributs, `CONNECTION LIMIT 20`) :
   `migration_user` membre de `role_proprietaire` (INHERIT FALSE, SET TRUE) ;
   un utilisateur par service, membre de son rôle (INHERIT TRUE, SET FALSE).
+- Story 7.2-B2a : `sauvegarde_user` (`DATABASE_URL_SAUVEGARDE`), membre du
+  seul rôle prédéfini `pg_read_all_data` (INHERIT TRUE, SET FALSE),
+  BYPASSRLS (un `pg_dump` sous FORCE RLS voit tout ou échoue), NOSUPERUSER
+  NOCREATEDB NOCREATEROLE, `CONNECTION LIMIT 2` ; il ne possède rien.
 - Base : créée `OWNER role_proprietaire` si absente, refusée si elle existe
   avec un autre propriétaire ; CONNECT et TEMPORARY retirés à PUBLIC,
-  CONNECT accordé aux six utilisateurs.
+  CONNECT accordé aux sept utilisateurs.
 - Mots de passe : `secrets.token_urlsafe(32)`, envoyés au serveur sous forme
   de vérificateur SCRAM seulement, jamais en clair. Ils ne sont écrits que
   dans le fichier de sortie (une ligne `DATABASE_URL_<SERVICE>` par
@@ -21,7 +25,7 @@ moins (options INHERIT et SET des appartenances).
 Ordre, pour ne jamais perdre un mot de passe :
 1. toutes les vérifications d'abord (cible ignorée par git et pas un lien
    symbolique, super-utilisateur, PostgreSQL >= 16, propriétaire de la base,
-   aucune autre appartenance des six utilisateurs) : un refus ne change rien ;
+   aucune autre appartenance des sept utilisateurs) : un refus ne change rien ;
 2. le fichier est la référence : mots de passe lus (ou nouveaux pour un
    utilisateur absent du fichier, ou tous avec `--renouveler`), puis fichier
    écrit (atomiquement) AVANT tout changement sur le serveur ;
@@ -54,14 +58,16 @@ from psycopg import sql  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 
 from app.data.comptes_postgresql import (  # noqa: E402
-    LIMITE_CONNEXIONS, MESSAGE_VERSION, PREFIXE_VARIABLE_URL, ROLE_PROPRIETAIRE, ROLES_NOLOGIN, UTILISATEURS,
-    version_insuffisante,
+    COMPTES_LOGIN, LIMITE_CONNEXIONS, LIMITE_CONNEXIONS_SAUVEGARDE, MESSAGE_VERSION, PREFIXE_VARIABLE_URL,
+    ROLE_LECTURE_TOTALE, ROLE_PROPRIETAIRE, ROLES_NOLOGIN, version_insuffisante,
 )
 
 logger = logging.getLogger("provisionner_postgresql")
 
 VARIABLE_URL_ADMIN = "POSTGRES_ADMIN_URL"
 ATTRIBUTS = "NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"
+# Compte de sauvegarde : BYPASSRLS, le reste comme les autres.
+ATTRIBUTS_SAUVEGARDE = "NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE"
 PILOTE_URL = "postgresql+psycopg"
 # `export NOM = 'valeur'` : préfixe export, espaces et guillemets tolérés.
 _LIGNE = re.compile(r"""^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$""")
@@ -105,10 +111,10 @@ def _exiger_version(connexion) -> None:
 
 
 def _verifier_appartenances(connexion) -> None:
-    """Refus si l'un des six utilisateurs est membre d'un autre rôle que le
-    sien (il en hériterait des droits hors de la matrice)."""
+    """Refus si l'un des utilisateurs LOGIN est membre d'un autre rôle que
+    le sien (il en hériterait des droits hors de la matrice)."""
     problemes = []
-    for utilisateur, role in UTILISATEURS.values():
+    for utilisateur, role in COMPTES_LOGIN.values():
         autres = [r[0] for r in connexion.execute(
             "SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid "
             "JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = %s AND g.rolname <> %s ORDER BY 1",
@@ -132,9 +138,13 @@ def _verificateur_scram(connexion, utilisateur: str, mot_de_passe: str) -> str:
 
 def _creer_utilisateur(connexion, utilisateur: str, role: str, mot_de_passe: str, est_migration: bool) -> None:
     """Crée ou ramène l'utilisateur à ses attributs, applique le vérificateur
-    de `mot_de_passe` (celui du fichier) et son appartenance."""
+    de `mot_de_passe` (celui du fichier) et son appartenance. Le compte de
+    sauvegarde (membre de `pg_read_all_data`) a BYPASSRLS et 2 connexions."""
     identifiant = sql.Identifier(utilisateur)
-    options = sql.SQL("LOGIN " + ATTRIBUTS + " CONNECTION LIMIT {}").format(sql.Literal(LIMITE_CONNEXIONS))
+    sauvegarde = role == ROLE_LECTURE_TOTALE
+    attributs, limite = ((ATTRIBUTS_SAUVEGARDE, LIMITE_CONNEXIONS_SAUVEGARDE) if sauvegarde
+                         else (ATTRIBUTS, LIMITE_CONNEXIONS))
+    options = sql.SQL("LOGIN " + attributs + " CONNECTION LIMIT {}").format(sql.Literal(limite))
     verificateur = sql.Literal(_verificateur_scram(connexion, utilisateur, mot_de_passe))
     if not _role_existe(connexion, utilisateur):
         connexion.execute(sql.SQL("CREATE ROLE {} {} PASSWORD {}").format(identifiant, options, verificateur))
@@ -169,7 +179,7 @@ def _preparer_base(connexion, base: str) -> None:
         connexion.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(identifiant, sql.Identifier(ROLE_PROPRIETAIRE)))
         logger.info("Base %s créée, propriétaire %s", base, ROLE_PROPRIETAIRE)
     connexion.execute(sql.SQL("REVOKE CONNECT, TEMPORARY ON DATABASE {} FROM PUBLIC").format(identifiant))
-    utilisateurs = sql.SQL(", ").join(sql.Identifier(u) for u, _role in UTILISATEURS.values())
+    utilisateurs = sql.SQL(", ").join(sql.Identifier(u) for u, _role in COMPTES_LOGIN.values())
     connexion.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(identifiant, utilisateurs))
 
 
@@ -206,7 +216,7 @@ def _variable(cle: str) -> str:
 
 
 def _nos_variables() -> Dict[str, str]:
-    return {_variable(cle): utilisateur for cle, (utilisateur, _role) in UTILISATEURS.items()}
+    return {_variable(cle): utilisateur for cle, (utilisateur, _role) in COMPTES_LOGIN.items()}
 
 
 def _analyser(ligne: str) -> Optional[Tuple[str, str]]:
@@ -285,7 +295,7 @@ def provisionner(url_admin: str, sortie: Path, hote: str, port: int, base: str,
     (variable, mot de passe nouveau ?). Aucun mot de passe dans le retour."""
     sortie = cible_sortie(sortie)
     connus = {} if renouveler else lire_mots_de_passe(sortie)
-    nouveaux = {u: secrets.token_urlsafe(32) for u, _role in UTILISATEURS.values() if u not in connus}
+    nouveaux = {u: secrets.token_urlsafe(32) for u, _role in COMPTES_LOGIN.values() if u not in connus}
     mots_de_passe = {**connus, **nouveaux}
     with psycopg.connect(_conninfo(url_admin), autocommit=True) as connexion:
         # 1. Vérifications : un refus ne change rien, ni serveur ni fichier.
@@ -296,19 +306,19 @@ def provisionner(url_admin: str, sortie: Path, hote: str, port: int, base: str,
         # 2. Le fichier d'abord : un échec plus loin ne perd aucun mot de passe.
         ecrire_sortie(sortie, {
             _variable(cle): url_utilisateur(utilisateur, mots_de_passe[utilisateur], hote, port, base)
-            for cle, (utilisateur, _role) in UTILISATEURS.items()
+            for cle, (utilisateur, _role) in COMPTES_LOGIN.items()
         })
         logger.info("URL écrites dans %s (mode 0600) : %s", sortie,
-                    ", ".join(_variable(cle) for cle in UTILISATEURS))
+                    ", ".join(_variable(cle) for cle in COMPTES_LOGIN))
         # 3. Serveur, vérificateur réappliqué pour chacun.
         creer_roles(connexion)
-        for utilisateur, role in UTILISATEURS.values():
+        for utilisateur, role in COMPTES_LOGIN.values():
             _creer_utilisateur(connexion, utilisateur, role, mots_de_passe[utilisateur],
                                est_migration=role == ROLE_PROPRIETAIRE)
             logger.info("Utilisateur %s : %s", utilisateur,
                         "nouveau mot de passe" if utilisateur in nouveaux else "mot de passe du fichier appliqué")
         _preparer_base(connexion, base)
-    return {u: (_variable(cle), u in nouveaux) for cle, (u, _role) in UTILISATEURS.items()}
+    return {u: (_variable(cle), u in nouveaux) for cle, (u, _role) in COMPTES_LOGIN.items()}
 
 
 def _message_sans_secret(erreur: BaseException) -> str:

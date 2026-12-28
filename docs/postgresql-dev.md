@@ -5,9 +5,11 @@ code et la chaîne Alembic tournent aussi sur PostgreSQL 17, avec trois schémas
 (`courses`, `comptes`, `audit`) et un rôle par écrivain (AD-19). Ce document
 explique comment lancer la suite de tests contre un PostgreSQL local, et
 (story 7.2-B1) comment provisionner les rôles et les utilisateurs LOGIN d'un
-serveur. Le service `postgres` du compose et les sauvegardes `pg_dump`
-viennent avec la story 7.2-B2, la bascule avec 7.2-B4. La copie des données
-(7.2-B3) est décrite dans [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md).
+serveur. Le service `postgres` du compose vient avec la story 7.2-B2b, la
+bascule avec 7.2-B4. La copie des données (7.2-B3) est décrite dans
+[migration-sqlite-postgresql.md](migration-sqlite-postgresql.md), la sauvegarde
+chiffrée et la restauration vérifiée (7.2-B2a) dans
+[sauvegarde-postgresql.md](sauvegarde-postgresql.md).
 
 ## Ce qui change selon la base
 
@@ -18,7 +20,8 @@ viennent avec la story 7.2-B2, la bascule avec 7.2-B4. La copie des données
 | `alembic_version` | dans la base | `public.alembic_version` (`version_table_schema` explicite), lisible par les cinq rôles |
 | Révision `0002_schemas_roles_droits` | ne fait rien | schémas `comptes` et `audit` (vides), rôles NOLOGIN, droits, RLS |
 | Révision `0003_pronostics_scelles` | ne fait rien | trigger `pronostic_scelle` : aucun cheval ajouté à un run déjà validé |
-| Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | refusée : arrive avec 7.2-B (aucune migration sans sauvegarde) |
+| Sauvegarde avant migration (`demarrer_api.py`) | copie `.bak` | refusée : arrive avec 7.2-B2b (aucune migration sans sauvegarde) |
+| Sauvegarde quotidienne (7.2-B2a) | — | `pg_dump` chiffré par `age`, copié par `rclone` ([sauvegarde-postgresql.md](sauvegarde-postgresql.md)) |
 | Instants (`InstantUTC`, story 7.2-C) | `DATETIME`, texte UTC naïf inchangé | `timestamptz`, session en `timezone=UTC` ; lus en UTC conscient sur les deux |
 | Révision `0004_instants_timestamptz` | ne fait rien | huit colonnes `timestamp` → `timestamptz` (`AT TIME ZONE 'UTC'`) |
 | Révision `0005_proprietaire_force_rls` | ne fait rien | RLS sur `cotes_instantanees`, RLS forcée sur les pronostics et les instantanés, propriétaire limité à SELECT et INSERT |
@@ -75,7 +78,7 @@ provisionnement) et chaque base appartient à `role_proprietaire`. Les rôles
 (`role_proprietaire`, `role_ingestion`, `role_cotes`, `role_pronostics`,
 `role_api`, `role_backoffice`) sont globaux au serveur : ils restent après la
 session, sans droit de connexion. `tests/test_postgresql_comptes.py` crée en
-plus les six utilisateurs LOGIN (mots de passe aléatoires, fichier de sortie
+plus les sept utilisateurs LOGIN (mots de passe aléatoires, fichier de sortie
 dans un dépôt git temporaire), qui restent eux aussi.
 
 Les tests se connectent en super-utilisateur : `tests/conftest.py` pose,
@@ -169,21 +172,23 @@ python scripts/provisionner_postgresql.py --sortie ../.env.postgresql \
 
 - Vérifie tout d'abord, sans rien changer : cible ignorée par git (`.env.*`)
   et pas un lien symbolique, super-utilisateur, PostgreSQL 16 ou plus
-  récent, base absente ou appartenant à `role_proprietaire`, aucun des six
+  récent, base absente ou appartenant à `role_proprietaire`, aucun des sept
   utilisateurs membre d'un autre rôle que le sien (à corriger à la main :
   `REVOKE … FROM …`). Un refus ne touche ni au serveur ni au fichier.
 - Le fichier de `--sortie` est la référence. Il est écrit (atomiquement,
   mode 0600) AVANT tout changement sur le serveur, avec
-  `DATABASE_URL_MIGRATION`, `_INGESTION`, `_COTES`, `_PRONOSTICS`, `_API` et
-  `_BACKOFFICE` ; toute ancienne définition de ces variables (avec
+  `DATABASE_URL_MIGRATION`, `_INGESTION`, `_COTES`, `_PRONOSTICS`, `_API`,
+  `_BACKOFFICE` et (7.2-B2a) `_SAUVEGARDE` ; toute ancienne définition de ces variables (avec
   `export`, espaces ou guillemets) est remplacée, les autres lignes sont
   gardées. `--hote` et `--port` sont ceux que verront les services (le nom
   du service du compose, pas `127.0.0.1`) ; un hôte IPv6 est mis entre
   crochets.
-- Puis crée ou ramène aux bons attributs les six rôles NOLOGIN et les six
-  utilisateurs LOGIN, et réapplique à chacun le vérificateur SCRAM du
+- Puis crée ou ramène aux bons attributs les six rôles NOLOGIN et les sept
+  utilisateurs LOGIN (dont `sauvegarde_user` : membre de `pg_read_all_data`,
+  BYPASSRLS, `CONNECTION LIMIT 2`, voir
+  [sauvegarde-postgresql.md](sauvegarde-postgresql.md)), et réapplique à chacun le vérificateur SCRAM du
   mot de passe du fichier ; crée la base `OWNER role_proprietaire` si elle
-  manque ; retire CONNECT et TEMPORARY à PUBLIC, accorde CONNECT aux six
+  manque ; retire CONNECT et TEMPORARY à PUBLIC, accorde CONNECT aux sept
   utilisateurs. Un échec en cours de route ne perd donc aucun mot de passe :
   la relance applique ceux du fichier (de même pour un utilisateur supprimé à
   la main, recréé avec le mot de passe du fichier).
@@ -281,10 +286,14 @@ Fait en 7.2-B1 : utilisateurs LOGIN par service, propriétaire NOLOGIN soumis
 au démarrage, attributs des rôles remis par un super-utilisateur (script de
 provisionnement).
 
-- 7.2-B2 : service `postgres` du compose, un `DATABASE_URL` par service (pris
-  dans le fichier du provisionnement), `pg_dump` quotidien chiffré par `age`
-  et sauvegarde avant migration sur PostgreSQL (aujourd'hui refusée), compte
-  de sauvegarde en lecture seule.
+- 7.2-B2a (fait) : compte `sauvegarde_user` (`pg_read_all_data`, BYPASSRLS,
+  2 connexions, `DATABASE_URL_SAUVEGARDE` écrite par le provisionnement),
+  `pg_dump` chiffré par `age` et copié hors de l'hôte par `rclone`, rétention
+  7 jours / 4 semaines / 6 mois, restauration vérifiée hors du VPS ; voir
+  [sauvegarde-postgresql.md](sauvegarde-postgresql.md).
+- 7.2-B2b : service `postgres` du compose, un `DATABASE_URL` par service (pris
+  dans le fichier du provisionnement), planification du job de sauvegarde, et
+  sauvegarde avant migration sur PostgreSQL (aujourd'hui refusée).
 - 7.2-B3 (fait) : copie SQLite → PostgreSQL sous `role_proprietaire`,
   reprenable et vérifiée (`python -m app.jobs.migrer_vers_postgresql`) ; voir
   [migration-sqlite-postgresql.md](migration-sqlite-postgresql.md).
