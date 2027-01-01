@@ -127,14 +127,53 @@ ni cron de l'hôte (configuration non versionnée), ni Ofelia (socket Docker,
 - Le job ci-dessous est lancé en sous-processus **une fois par jour UTC, à
   `SAUVEGARDE_HEURE`** (défaut 2 h UTC : après les courses du soir, avant
   l'ingestion de 6 h UTC). Changer l'heure est « Ask First ».
-- **Rattrapage** : au démarrage, la dernière réussite est la date UTC du plus
-  récent manifeste local (`prediction_<UTC>.json`). Après l'heure, sans
-  manifeste du jour, la sauvegarde part aussitôt ; avec, la boucle attend le
-  lendemain.
-- **Échec** (code ≠ 0) : nouvel essai toutes les `SAUVEGARDE_REESSAI_S`
-  (défaut 3600 s) jusqu'à minuit UTC, puis l'heure normale du lendemain. Un
-  échec qui laisse un manifeste local (copie distante en échec) compte comme
-  fait au prochain redémarrage ; le job suivant rattrape la copie distante.
+- **Faite = copie hors de l'hôte vérifiée** (correctif P13) : le job écrit
+  le marqueur `/sauvegardes/.derniere-copie-distante.json`
+  (`{"instant": "<UTC>Z", "fichier": "<dump>", "sha256": "<hex>"}`, écriture
+  atomique, mode 0600) dès que la paire de **sa** passe est vérifiée au
+  distant, avant le rattrapage et la rétention : une passe manuelle compte
+  aussi. La boucle prend la date UTC de `instant` comme dernière réussite,
+  jamais le manifeste local (écrit avant la copie distante). Marqueur absent,
+  illisible, invalide ou daté après aujourd'hui (horloge décalée, fichier
+  restauré : signalé) : aucune réussite. La boucle ne lit jamais le distant.
+- **Rattrapage** : après l'heure, sans marqueur du jour, la sauvegarde part
+  aussitôt au démarrage ; avec, la boucle attend le lendemain.
+- **Le marqueur est relu à chaque tour** (lecture locale, au plus toutes
+  les 60 s) : une passe manuelle
+  (`$DC run --rm sauvegarde python -m app.jobs.sauvegarder_postgresql`)
+  faite pendant que la boucle attend un nouvel essai compte aussitôt
+  (nouvel essai annulé, `.dernier-echec` retiré, prochaine passe le
+  lendemain).
+- **Après chaque job**, quel que soit son code, la boucle regarde si
+  **ce job** a écrit le marqueur (`instant` ≥ l'instant du lancement) :
+  alors la sauvegarde du jour de `instant` est faite, même si minuit est
+  passé pendant le job (lancé à 23:50, fini à 00:05 : prochaine passe à
+  02:00, pas aussitôt), et un code ≠ 0 dû au rattrapage ou à la rétention
+  ne refait pas de dump. Sinon c'est un échec, même avec un code 0.
+- **Échec** : nouvel essai toutes les `SAUVEGARDE_REESSAI_S` (défaut
+  3600 s) jusqu'à minuit UTC, puis l'heure normale du lendemain. L'instant
+  de l'échec est écrit (atomiquement) dans `/sauvegardes/.dernier-echec`,
+  relu au démarrage : **un échec persisté retarde le nouvel essai de
+  `SAUVEGARDE_REESSAI_S` même à travers un redémarrage** (échec il y a
+  20 min : nouvel essai 40 min après le redémarrage) ; pour sauvegarder tout
+  de suite, lancer une passe manuelle (ci-dessus). Un échec daté de plus de
+  60 s dans le futur (horloge reculée, fichier restauré) est ignoré et
+  signalé ; un échec d'un jour UTC précédent est ignoré et retiré. Le
+  fichier est retiré dès que le marqueur est du jour. Si `.dernier-echec`
+  ne peut être écrit ou retiré, l'erreur est journalisée et la boucle
+  continue (nouvel essai gardé en mémoire). Un échec d'écriture du
+  marqueur par le job est un échec (étape « marqueur », code 1 ; copies
+  locale et distante gardées).
+- Dossier `SAUVEGARDE_DOSSIER` absent ou illisible : ERREUR qui le nomme
+  (une fois tant que rien ne change), aucune réussite comptée.
+- Les deux fichiers cachés ne sont ni des sauvegardes ni des moitiés de
+  paire : la rétention, les orphelines et le rattrapage les ignorent. Leurs
+  temporaires (`.<marqueur>.*.tmp`, écriture interrompue) sont supprimés au
+  début de la passe suivante, sous le verrou.
+- **Durabilité** : les écritures sont synchronisées (fsync du fichier),
+  mais le renommage ne l'est pas au niveau du dossier. Une panne de l'hôte
+  juste après peut seulement faire perdre le nouveau marqueur : c'est le
+  côté sûr (au pire une sauvegarde de plus).
 - **Battement** à chaque tour (au plus 60 s, pendant l'attente comme pendant
   le job) ; healthcheck `--age-max 7200`. Seule une boucle **bloquée** (plus
   de battement) rend le conteneur `unhealthy`. Une sauvegarde **en échec ne
@@ -146,8 +185,6 @@ ni cron de l'hôte (configuration non versionnée), ni Ofelia (socket Docker,
   ait migré la base. S'il échoue (base pas encore prête), il réessaie 1 h
   plus tard : c'est attendu. S'il réussit sur une base vide, c'est la
   sauvegarde du jour ; la suivante part le lendemain à l'heure.
-- **Horloge** : un manifeste local daté après aujourd'hui (horloge décalée,
-  fichier restauré) est signalé et ignoré pour la planification.
 - **Arrêt** : `init: true` relaie SIGTERM à la boucle, qui envoie SIGINT au
   job en cours (verrou libéré, `pg_dump | age` arrêtés ; `.partiel`
   nettoyés à la passe suivante), puis kill après 15 s.
@@ -156,7 +193,18 @@ ni cron de l'hôte (configuration non versionnée), ni Ofelia (socket Docker,
 
 ```sh
 docker compose logs sauvegarde                        # « Sauvegarde du <jour> réussie »
-docker compose exec sauvegarde ls -l /sauvegardes     # paires .dump.age + .json
+docker compose exec sauvegarde ls -la /sauvegardes    # paires .dump.age + .json, marqueurs cachés
+docker compose exec sauvegarde cat /sauvegardes/.derniere-copie-distante.json   # dernière copie distante vérifiée
+docker compose exec sauvegarde cat /sauvegardes/.dernier-echec   # échec persisté (absent : aucun)
+```
+
+Service arrêté : lire le volume en lecture seule par un conteneur jetable
+(aucune écriture, aucun service touché ; `<projet>` = nom du projet compose,
+`<image de sauvegarde>` = l'image du service `sauvegarde`, uid 10001 propriétaire du volume) :
+
+```sh
+docker run --rm -v <projet>_hippique_sauvegardes:/sauvegardes:ro --entrypoint sh <image de sauvegarde> \
+    -c 'ls -la /sauvegardes; cat /sauvegardes/.derniere-copie-distante.json /sauvegardes/.dernier-echec 2>/dev/null'
 ```
 
 Clé publique : `secrets/sauvegarde/sauvegarde.pub` (mode 0644, lisible par
@@ -210,7 +258,10 @@ mot de passe, de clé ni d'identifiant rclone) :
 4. `rclone copyto` du dump, SHA-256 recalculé sur la copie distante relue
    (`rclone cat`), **puis seulement** le manifeste, vérifié de même. Sur tout
    écart ou échec, la moitié de paire que la passe vient d'écrire au distant
-   est retirée (`rclone deletefile`), code 1, aucune rétention.
+   est retirée (`rclone deletefile`), code 1, aucune rétention. Une fois les
+   deux vérifiés, le marqueur `.derniere-copie-distante.json` est écrit
+   (correctif P13, voir « Planification ») ; s'il ne peut l'être : code 1,
+   étape « marqueur », aucune rétention.
 5. Rattrapage : les sauvegardes locales complètes gardées par la rétention
    qui manquent au distant (copie d'une passe précédente en échec) y sont
    copiées et vérifiées de même (après contrôle de leur SHA-256 local contre
